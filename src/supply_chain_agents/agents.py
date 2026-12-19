@@ -1,0 +1,213 @@
+"""The agents.
+
+Each agent owns one job and hands every calculation to a deterministic engine
+(standards, forecast, planner, floor). They return numbers plus a short
+explanation. When a language model is connected through the MCP server, it
+calls these agents as tools and explains their output; it never produces a
+headcount on its own.
+
+    Coordinator
+      |-- DataAgent        checks the input files and flags gaps
+      |-- StandardsAgent   minutes per unit by activity, department, SKU class
+      |-- VolumeAgent      forecast units for the day
+      |-- PlanningAgent    workload hours and who goes where (CP-SAT)
+      |-- FloorAgent       hourly pace check and suggested moves
+      `-- ExceptionsAgent  re-plans for absences or surprise volume
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from . import floor, forecast, planner, standards, workspace
+from .synthetic import ACTIVITIES
+
+
+@dataclass
+class AgentResult:
+    agent: str
+    summary: str
+    data: dict = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"agent": self.agent, "summary": self.summary, "warnings": self.warnings, "data": self.data}
+
+
+def _records(df: pd.DataFrame) -> list[dict]:
+    return df.to_dict("records")
+
+
+class DataAgent:
+    name = "data"
+
+    def run(self) -> AgentResult:
+        warnings, info = [], {}
+        for fname, cols in workspace.REQUIRED.items():
+            try:
+                df = workspace.load(fname)
+            except FileNotFoundError as e:
+                warnings.append(str(e))
+                continue
+            missing = [c for c in cols if c not in df.columns]
+            if missing:
+                warnings.append(f"{fname} is missing columns: {missing}")
+            info[fname] = {"rows": int(len(df))}
+            if fname == "task_log.csv" and not missing:
+                bad = int(((df["units"] <= 0) | (df["minutes"] <= 0)).sum())
+                if bad:
+                    warnings.append(f"{bad} task rows have zero or negative units/minutes and will be ignored")
+                unknown = sorted(set(df["activity"]) - set(ACTIVITIES))
+                if unknown:
+                    warnings.append(f"Unknown activities in task log: {unknown}")
+                info[fname]["date_range"] = [str(df["date"].min()), str(df["date"].max())]
+            if fname == "volumes.csv" and not missing:
+                info[fname]["date_range"] = [str(df["date"].min()), str(df["date"].max())]
+        ok = not warnings
+        return AgentResult(self.name, "All input files look usable." if ok else
+                           f"{len(warnings)} issue(s) found in the input files.", info, warnings)
+
+
+class StandardsAgent:
+    name = "standards"
+
+    def run(self) -> AgentResult:
+        std = standards.estimate_standards(workspace.load("task_log.csv"))
+        workspace.save(std, "standards.csv")
+        pooled = std[std["source"] != "own data"]
+        data = {"cells": int(len(std)), "pooling_k": float(std["k"].iloc[0]),
+                "pooled_cells": _records(pooled[["activity", "department", "sku_class", "tasks", "min_per_unit"]])}
+        if workspace.path("hidden_true_standards.csv").exists():
+            data["grade_vs_hidden_truth"] = standards.grade(std, workspace.load("hidden_true_standards.csv"))
+        return AgentResult(self.name, f"Estimated {len(std)} standards; {len(pooled)} borrow strength "
+                           "from other departments because they have few tasks.", data)
+
+
+class VolumeAgent:
+    name = "volume"
+
+    def run(self, date: str) -> AgentResult:
+        vol = workspace.load("volumes.csv")
+        fc = forecast.forecast(vol, date)
+        workspace.save(fc, "forecast.csv")
+        totals = fc.groupby("department")[["inbound_units", "outbound_units"]].sum()
+        return AgentResult(self.name, f"Forecast for {date}: {int(fc['inbound_units'].sum())} units in, "
+                           f"{int(fc['outbound_units'].sum())} units out.",
+                           {"by_department": totals.reset_index().to_dict("records"),
+                            "backtest_last_21_days": forecast.backtest(vol)})
+
+
+class PlanningAgent:
+    name = "planning"
+
+    def run(self, absent: list[str] | None = None, fc: pd.DataFrame | None = None,
+            assumptions: planner.ShiftAssumptions | None = None) -> AgentResult:
+        fc = fc if fc is not None else workspace.load("forecast.csv")
+        std = workspace.load("standards.csv")
+        roster = workspace.load("roster.csv")
+        plan = planner.plan_day(fc, std, roster, assumptions, absent)
+        s, a = plan["summary"], plan["assignments"]
+        workspace.save(s, "plan_summary.csv")
+        workspace.save(a, "plan_assignments.csv")
+        workspace.save(plan["workload"], "plan_workload.csv")
+        warnings = [f"{r.activity}: {r.shortfall_hours} standard hours not covered"
+                    for r in s.itertuples() if r.shortfall_hours > 0]
+        return AgentResult(
+            self.name,
+            f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
+            f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).",
+            {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
+             "solver_status": s.attrs["solver_status"],
+             "productive_hours_per_person": plan["assumptions"].productive_hours},
+            warnings)
+
+
+class FloorAgent:
+    name = "floor"
+
+    def run(self, done_units: dict[str, dict[str, int]] | None, hour: float,
+            done_hours: dict[str, float] | None = None) -> AgentResult:
+        s = workspace.load("plan_summary.csv")
+        a = workspace.load("plan_assignments.csv")
+        roster = workspace.load("roster.csv")
+        if done_hours is None:
+            done_hours = _units_to_hours(done_units or {})
+        p = floor.pace(s, done_hours, hour)
+        moves = floor.suggest_moves(p, a, roster, hours_left=8.0 - hour)
+        behind = p[p["projected_gap_hours"] < -1]
+        return AgentResult(self.name, "On pace everywhere." if behind.empty else
+                           f"Behind on {', '.join(behind['activity'])}; {len(moves)} move(s) suggested.",
+                           {"pace": _records(p), "moves": moves})
+
+
+def _units_to_hours(done_units: dict[str, dict[str, int]]) -> dict[str, float]:
+    """done_units: {activity: {"Department|sku_class": units}} -> standard hours."""
+    std = workspace.load("standards.csv").set_index(["activity", "department", "sku_class"])["min_per_unit"]
+    out = {}
+    for act, cells in done_units.items():
+        h = 0.0
+        for key, units in cells.items():
+            dept, cls = key.split("|")
+            h += units * float(std[(act, dept, cls)]) / 60
+        out[act] = h
+    return out
+
+
+class ExceptionsAgent:
+    name = "exceptions"
+
+    def run(self, absent: list[str] | None = None, volume_change_pct: float = 0.0,
+            department: str | None = None) -> AgentResult:
+        fc = workspace.load("forecast.csv")
+        if volume_change_pct:
+            mask = fc["department"] == department if department else slice(None)
+            for col in ["inbound_units", "outbound_units"]:
+                fc.loc[mask, col] = (fc.loc[mask, col] * (1 + volume_change_pct / 100)).round().astype(int)
+        before = workspace.load("plan_summary.csv") if workspace.path("plan_summary.csv").exists() else None
+        res = PlanningAgent().run(absent=absent, fc=fc)
+        if before is not None:
+            after = pd.DataFrame(res.data["summary"])
+            res.data["change_vs_previous_plan"] = _records(
+                after[["activity", "headcount"]].merge(
+                    before[["activity", "headcount"]], on="activity", suffixes=("_new", "_old")))
+        res.agent = self.name
+        return res
+
+
+class Coordinator:
+    """Runs the daily cycle and writes a plain-language report."""
+
+    def run_day(self, date: str, absent: list[str] | None = None) -> dict:
+        results = [DataAgent().run()]
+        if any("not found" in w for w in results[0].warnings):
+            return {"date": date, "results": [r.to_dict() for r in results], "report": results[0].summary}
+        results.append(StandardsAgent().run())
+        results.append(VolumeAgent().run(date))
+        results.append(PlanningAgent().run(absent=absent))
+        return {"date": date, "results": [r.to_dict() for r in results], "report": self.report(date, results)}
+
+    @staticmethod
+    def report(date: str, results: list[AgentResult]) -> str:
+        lines = [f"# Labour plan for {date}", ""]
+        for r in results:
+            lines.append(f"- **{r.agent}**: {r.summary}")
+            for w in r.warnings:
+                lines.append(f"  - warning: {w}")
+        plan = next((r for r in results if r.agent == "planning"), None)
+        if plan:
+            lines += ["", "| activity | workload h | required FTE | headcount | shortfall h | cross-trained |",
+                      "|---|---:|---:|---:|---:|---:|"]
+            for s in plan.data["summary"]:
+                lines.append(f"| {s['activity']} | {s['workload_hours']} | {s['required_fte']} | "
+                             f"{s['headcount']} | {s['shortfall_hours']} | {s['cross_trained_moves']} |")
+            lines += ["", f"Each person gives {plan.data['productive_hours_per_person']:.2f} productive hours "
+                      "(shift minus breaks, times utilisation), adjusted for their own speed."]
+        std = next((r for r in results if r.agent == "standards"), None)
+        if std and "grade_vs_hidden_truth" in std.data:
+            g = std.data["grade_vs_hidden_truth"]
+            lines += ["", f"Standards check against the synthetic truth: raw error {g['raw_mape_pct']}%, "
+                      f"pooled error {g['pooled_mape_pct']}% across {g['cells']} cells."]
+        return "\n".join(lines)
+

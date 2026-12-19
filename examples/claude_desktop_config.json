@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "supply-chain-agents": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/vk2420/Supply-chain-system", "sca-mcp"]
+    }
+  }
+}
