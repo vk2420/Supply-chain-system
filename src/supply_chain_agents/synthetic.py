@@ -162,6 +162,26 @@ def make_task_log(
     return pd.DataFrame(rows)
 
 
+def make_actual_shifts(volumes: pd.DataFrame, truth: pd.DataFrame, rng: np.random.Generator,
+                       productive_hours: float = 6.8) -> pd.DataFrame:
+    """How a typical site staffs today: last week's same-day need, plus a safety margin."""
+    t = truth.set_index(["activity", "department", "sku_class"])["true_min_per_unit"]
+    need = {}
+    for v in volumes.itertuples(index=False):
+        for a in ACTIVITIES:
+            units = v.inbound_units if a in INBOUND_ACTIVITIES else v.outbound_units
+            need[(v.date, a)] = need.get((v.date, a), 0.0) + units * t[(a, v.department, v.sku_class)] / 60
+    dates = sorted(volumes["date"].unique())
+    rows = []
+    for i, d in enumerate(dates):
+        ref = dates[i - 7] if i >= 7 else d
+        for a in ACTIVITIES:
+            fte = need[(ref, a)] / productive_hours
+            rows.append({"date": d, "activity": a,
+                         "headcount": int(round(fte * 1.08 * rng.lognormal(0, 0.06)))})
+    return pd.DataFrame(rows)
+
+
 def generate(cfg: WarehouseConfig | None = None) -> dict[str, pd.DataFrame]:
     cfg = cfg or WarehouseConfig()
     rng = np.random.default_rng(cfg.seed)
@@ -169,14 +189,17 @@ def generate(cfg: WarehouseConfig | None = None) -> dict[str, pd.DataFrame]:
     roster = make_roster(cfg, rng)
     volumes = make_volumes(cfg, rng)
     tasks = make_task_log(cfg, volumes, roster, truth, rng)
-    return {"truth": truth, "roster": roster, "volumes": volumes, "tasks": tasks}
+    actual = make_actual_shifts(volumes, truth, rng)
+    return {"truth": truth, "roster": roster, "volumes": volumes, "tasks": tasks, "actual_shifts": actual}
 
 
 def write(data: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "activities.json").unlink(missing_ok=True)  # demo uses the default activities
     paths = {}
     names = {"truth": "hidden_true_standards.csv", "roster": "roster.csv",
-             "volumes": "volumes.csv", "tasks": "task_log.csv"}
+             "volumes": "volumes.csv", "tasks": "task_log.csv",
+             "actual_shifts": "actual_shifts.csv"}
     for key, df in data.items():
         p = out_dir / names[key]
         df.to_csv(p, index=False)

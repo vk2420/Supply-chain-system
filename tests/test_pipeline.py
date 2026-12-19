@@ -64,7 +64,9 @@ def test_cycle_and_mcp_tools(tmp_path, monkeypatch):
     from supply_chain_agents import mcp_server
     from supply_chain_agents.agents import Coordinator, ExceptionsAgent, FloorAgent
 
-    info = mcp_server.generate_demo_warehouse(days=60, workers=130, seed=2)
+    from supply_chain_agents import labour_pack
+
+    info = labour_pack.generate_demo_warehouse(days=60, workers=130, seed=2)
     nxt = (pd.Timestamp(info["last_history_date"]) + pd.Timedelta(days=1)).date().isoformat()
     out = Coordinator().run_day(nxt)
     assert "# Labour plan" in out["report"]

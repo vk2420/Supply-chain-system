@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import pandas as pd
 from ortools.sat.python import cp_model
 
-from .synthetic import ACTIVITIES, INBOUND_ACTIVITIES
+from .workspace import DEFAULT_FLOWS
 
 
 @dataclass
@@ -30,13 +30,14 @@ class ShiftAssumptions:
         return (self.shift_hours - self.break_hours) * self.utilisation
 
 
-def workload(fc: pd.DataFrame, standards: pd.DataFrame) -> pd.DataFrame:
+def workload(fc: pd.DataFrame, standards: pd.DataFrame, flows: dict[str, str] | None = None) -> pd.DataFrame:
+    flows = flows or DEFAULT_FLOWS
     std = standards.set_index(["activity", "department", "sku_class"])["min_per_unit"]
     parent = standards.groupby(["activity", "sku_class"])["min_per_unit"].mean()
     rows = []
     for r in fc.itertuples(index=False):
-        for a in ACTIVITIES:
-            units = r.inbound_units if a in INBOUND_ACTIVITIES else r.outbound_units
+        for a, flow in flows.items():
+            units = r.inbound_units if flow == "inbound" else r.outbound_units
             if units <= 0:
                 continue
             key = (a, r.department, r.sku_class)
@@ -114,10 +115,11 @@ def assign(
     return sdf, adf
 
 
-def plan_day(fc, standards, roster, assumptions=None, absent=None):
+def plan_day(fc, standards, roster, assumptions=None, absent=None, flows=None):
     assumptions = assumptions or ShiftAssumptions()
-    wl = workload(fc, standards)
-    demand = wl.groupby("activity")["hours"].sum().reindex(ACTIVITIES).dropna().to_dict()
+    flows = flows or DEFAULT_FLOWS
+    wl = workload(fc, standards, flows)
+    demand = wl.groupby("activity")["hours"].sum().reindex(list(flows)).dropna().to_dict()
     summary, assignments = assign(demand, roster, assumptions, absent)
     return {"workload": wl, "summary": summary, "assignments": assignments,
             "assumptions": assumptions}

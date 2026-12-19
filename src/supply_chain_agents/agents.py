@@ -12,7 +12,9 @@ headcount on its own.
       |-- VolumeAgent      forecast units for the day
       |-- PlanningAgent    workload hours and who goes where (CP-SAT)
       |-- FloorAgent       hourly pace check and suggested moves
-      `-- ExceptionsAgent  re-plans for absences or surprise volume
+      |-- ExceptionsAgent  re-plans for absences or surprise volume
+      |-- ImportAgent      turns a WMS task export into the files above
+      `-- BacktestAgent    compares the plan with shifts you actually ran
 """
 
 from __future__ import annotations
@@ -21,8 +23,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import floor, forecast, planner, standards, workspace
-from .synthetic import ACTIVITIES
+from . import backtest, floor, forecast, importer, planner, standards, workspace
 
 
 @dataclass
@@ -59,7 +60,7 @@ class DataAgent:
                 bad = int(((df["units"] <= 0) | (df["minutes"] <= 0)).sum())
                 if bad:
                     warnings.append(f"{bad} task rows have zero or negative units/minutes and will be ignored")
-                unknown = sorted(set(df["activity"]) - set(ACTIVITIES))
+                unknown = sorted(set(df["activity"]) - set(workspace.activity_flows()))
                 if unknown:
                     warnings.append(f"Unknown activities in task log: {unknown}")
                 info[fname]["date_range"] = [str(df["date"].min()), str(df["date"].max())]
@@ -107,7 +108,7 @@ class PlanningAgent:
         fc = fc if fc is not None else workspace.load("forecast.csv")
         std = workspace.load("standards.csv")
         roster = workspace.load("roster.csv")
-        plan = planner.plan_day(fc, std, roster, assumptions, absent)
+        plan = planner.plan_day(fc, std, roster, assumptions, absent, workspace.activity_flows())
         s, a = plan["summary"], plan["assignments"]
         workspace.save(s, "plan_summary.csv")
         workspace.save(a, "plan_assignments.csv")
@@ -174,6 +175,30 @@ class ExceptionsAgent:
                     before[["activity", "headcount"]], on="activity", suffixes=("_new", "_old")))
         res.agent = self.name
         return res
+
+
+class ImportAgent:
+    name = "import"
+
+    def run(self, task_file: str, mapping_file: str | None = None, volumes_file: str | None = None,
+            roster_file: str | None = None, actual_shifts_file: str | None = None) -> AgentResult:
+        out = importer.import_history(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file)
+        warnings = [f"{r['table']}: {e}" for r in out["reports"] for e in r["errors"] + r["warnings"]]
+        kept = out["reports"][0]
+        summary = (f"Imported {kept['rows_out']} of {kept['rows_in']} tasks; wrote {', '.join(out['written'])}."
+                   if out["ok"] else "Import failed; see warnings and import_report.md.")
+        return AgentResult(self.name, summary, out, warnings)
+
+
+class BacktestAgent:
+    name = "backtest"
+
+    def run(self, window_days: int = 28) -> AgentResult:
+        s = backtest.run(window_days)
+        summary = (f"Over {s['days']} days, the shifts you ran were {s['actual_over_person_days']} person-days over "
+                   f"and {s['actual_short_person_days']} short; this plan would have been "
+                   f"{s['plan_over_person_days']} over and {s['plan_short_person_days']} short.")
+        return AgentResult(self.name, summary, s)
 
 
 class Coordinator:

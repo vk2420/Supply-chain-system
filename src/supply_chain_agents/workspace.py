@@ -37,3 +37,17 @@ def save(df: pd.DataFrame, name: str) -> Path:
     p = path(name)
     df.to_csv(p, index=False)
     return p
+
+
+DEFAULT_FLOWS = {"receiving": "inbound", "putaway": "inbound",
+                 "picking": "outbound", "packing": "outbound", "loading": "outbound"}
+
+
+def activity_flows() -> dict[str, str]:
+    """Activity -> "inbound" or "outbound". Read from activities.json if present."""
+    import json
+
+    p = path("activities.json")
+    if p.exists():
+        return json.loads(p.read_text())
+    return dict(DEFAULT_FLOWS)

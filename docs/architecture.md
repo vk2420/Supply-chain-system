@@ -18,7 +18,9 @@ not state one.
 
 The Exceptions agent re-runs the plan when something changes (absences,
 surprise volume). The Coordinator runs the daily cycle and writes the report.
-The Data agent runs first and stops the cycle if inputs are missing.
+The Data agent runs first and stops the cycle if inputs are missing. The
+Import agent turns a raw WMS export into clean inputs, and the Backtest agent
+replays past days to compare the plan with the shifts that were actually run.
 
 ## The standards store
 
@@ -51,6 +53,10 @@ from a real company.
 | `forecast.py` | baseline forecast and walk-forward backtest |
 | `planner.py` | workload hours and CP-SAT assignment |
 | `floor.py` | intraday pace and suggested moves |
-| `agents.py` | the seven agents and the report |
+| `agents.py` | the agents and the report |
+| `core.py` | domain-neutral schemas, column mapping, validation |
+| `importer.py` | WMS task export -> task log, volumes, roster |
+| `backtest.py` | plan vs needed vs actually ran |
+| `packs.py`, `labour_pack.py` | pack discovery and the warehouse labour tools |
 | `mcp_server.py` | MCP tools over the agents |
 | `cli.py` | `sca` command |

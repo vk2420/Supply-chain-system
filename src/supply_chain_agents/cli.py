@@ -1,4 +1,4 @@
-"""Command line: `sca demo`, `sca generate`, `sca plan`, `sca mcp`."""
+"""Command line: demo, generate, template, import, backtest, plan, standards, mcp."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import sys
 import pandas as pd
 
 from . import __version__, synthetic, workspace
-from .agents import Coordinator, StandardsAgent
+from . import importer
+from .agents import BacktestAgent, Coordinator, ImportAgent, StandardsAgent
 
 
 def _next_day(volumes: pd.DataFrame) -> str:
@@ -41,6 +42,29 @@ def cmd_demo(args) -> None:
     cmd_plan(args)
 
 
+def cmd_template(args) -> None:
+    paths = importer.write_templates(args.out)
+    print("Templates written (synthetic example data):")
+    for k, p in paths.items():
+        print(f"  {k:14s} {p}")
+    print("Edit mapping.json so 'columns' points at your export's headers, then run `sca import`.")
+
+
+def cmd_import(args) -> None:
+    res = ImportAgent().run(args.tasks, args.mapping, args.volumes, args.roster, args.actual_shifts)
+    print(res.data["report_markdown"])
+    print()
+    print(res.summary)
+    if not res.data["ok"]:
+        sys.exit(2)
+    print(f"Files are in {workspace.home()}. Next: `sca backtest` (if you passed --actual-shifts) or `sca plan`.")
+
+
+def cmd_backtest(args) -> None:
+    res = BacktestAgent().run(args.days)
+    print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
+
+
 def cmd_mcp(args) -> None:
     from .mcp_server import main
     main()
@@ -65,13 +89,30 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_plan)
 
+    s = sub.add_parser("template", help="write an example task export, mapping and shifts template")
+    s.add_argument("--out", default="sca-templates")
+    s.set_defaults(fn=cmd_template)
+
+    s = sub.add_parser("import", help="import your own task-level history")
+    s.add_argument("tasks", help="CSV export, one row per completed task")
+    s.add_argument("--mapping", help="mapping.json (see `sca template`)")
+    s.add_argument("--volumes", help="optional daily volumes CSV; otherwise derived from tasks")
+    s.add_argument("--roster", help="optional roster CSV; otherwise derived from tasks")
+    s.add_argument("--actual-shifts", dest="actual_shifts", help="headcount you ran per day and activity")
+    s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")
+    s.add_argument("--days", type=int, default=28)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_backtest)
+
     sub.add_parser("standards", help="estimate standards and print them").set_defaults(fn=cmd_standards)
     sub.add_parser("mcp", help="start the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)
     try:
         args.fn(args)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:
         print(e, file=sys.stderr)
         sys.exit(1)
 

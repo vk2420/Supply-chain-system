@@ -8,9 +8,9 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.1). Runs end to end on a synthetic warehouse. Bring your
-> own CSV exports to try it on real operations. No company data is included
-> in this repository.
+> Status: early (v0.2). Runs end to end on a synthetic warehouse, and imports
+> your own task history so you can backtest it against the shifts you actually
+> ran. No company data is included in this repository.
 
 ## Why
 
@@ -47,6 +47,50 @@ next day:
 (Headcount can sit just under required FTE because faster workers carry more
 than one FTE of standard hours.)
 
+## Bring your own history
+
+The planner learns everything from your past work: minutes per unit for each
+activity, department and SKU class, daily volumes, who is trained on what and
+how fast each person works.
+
+```bash
+sca template --out my-site          # example export, mapping.json, shifts template
+# edit my-site/mapping.json so "columns" names the headers in your WMS export
+sca import my_task_export.csv --mapping my-site/mapping.json --actual-shifts shifts_we_ran.csv
+sca backtest                        # our plan vs what you actually ran, last 28 days
+sca plan                            # plan the next day
+```
+
+What you need:
+
+- **A task export**: one row per completed task with who, what activity,
+  how many units and either start/end times or a duration. Department and SKU
+  class are optional; SKU class can be derived from item cube or weight.
+  Coded task types (`PCK`, `RCV`, ...) are translated by the mapping.
+- **Optional: the shifts you actually ran** (date, activity, headcount), so the
+  backtest can compare. Without it you still get standards and plans.
+
+The import report says exactly what was kept, what was dropped and why
+(missing times, durations over the limit, unknown task types, rates more than
+10x off the median), and warns about thin data. Details in
+[docs/data-format.md](docs/data-format.md).
+
+### Backtest
+
+For each past day, the planner only sees history before that day. It compares
+three headcounts per activity: what it would have planned, what the work that
+actually arrived needed at standard pace, and what you ran. On the demo site,
+which staffs from last week's volume plus 8%, a 28-day backtest looks like:
+
+| | over-staffed (person-days) | short-staffed (person-days) |
+|---|---:|---:|
+| shifts the site ran | 295.5 | 38.1 |
+| this planner | 87.6 | 53.3 |
+
+Far less over-staffing, but more short days, because the plan has no safety
+margin yet. That trade-off is exactly what a backtest on your own data should
+show you before you trust it.
+
 ## Use it from Claude (MCP)
 
 Add this to your Claude Desktop config (`claude_desktop_config.json`), or the
@@ -68,6 +112,8 @@ For Claude Code: `claude mcp add supply-chain-agents -- uvx --from git+https://g
 Then ask things like:
 
 - "Generate the demo warehouse and plan tomorrow."
+- "Import ~/exports/tasks_q3.csv with my mapping and tell me what was dropped."
+- "Backtest the last 4 weeks against the shifts we ran."
 - "W004 and W017 called in sick. Re-plan."
 - "Furniture volume is 20% above forecast. What changes?"
 - "It's 4 hours into the shift and picking has done 90 standard hours. Are we on pace?"
@@ -77,6 +123,9 @@ Then ask things like:
 | tool | agent | what it does |
 |---|---|---|
 | `generate_demo_warehouse` | | synthetic DC-01 data with hidden true standards |
+| `write_import_templates` | Import | example export, mapping and shifts template |
+| `import_history` | Import | cleans your task export, derives volumes and roster, writes a report |
+| `backtest_plan` | Backtest | plan vs needed vs actually ran, over past days |
 | `check_data` | Data | checks input files, flags missing columns and bad rows |
 | `estimate_standards` | Standards | minutes per unit by activity, department, SKU class (partial pooling) |
 | `forecast_volume` | Volume | units in and out for a date, with a 21-day backtest |
@@ -88,13 +137,14 @@ Then ask things like:
 ## How it works
 
 ```
-                 Coordinator (runs the cycle, writes the report)
-     ┌──────────┬──────────┬──────────┬──────────┬────────────┐
-   Data     Standards    Volume    Planning    Floor     Exceptions
-     │          │          │          │          │            │
-  checks    pooled      day-of-   CP-SAT     pace vs     re-plan with
-  inputs    min/unit    week ×    assignment straight-   absences or
-            estimates   level     to skills  line plan   volume change
+  Import ──> Data ──> Standards ──> Volume ──> Planning ──> Floor / Exceptions
+  (your WMS  (checks   (pooled       (day-of-   (CP-SAT      (hourly pace,
+   export)    inputs)   min/unit)     week ×     assignment   re-plans)
+                                      level)     to skills)
+                                                     │
+                                                 Backtest (plan vs what you ran)
+
+  Coordinator runs the daily cycle and writes the report.
 ```
 
 - **Standards**: each cell's minutes per unit is pulled toward the same
@@ -113,23 +163,28 @@ Then ask things like:
 
 More detail in [docs/architecture.md](docs/architecture.md).
 
-## Use your own data
+## Where your data lives
 
-Put three CSV files in `~/.supply-chain-agents/` (or set `SCA_HOME`), then run
-`sca plan`. Formats are in [docs/data-format.md](docs/data-format.md):
+Everything is written to `~/.supply-chain-agents/` (or the folder in
+`SCA_HOME`) and runs locally on your laptop. Nothing is sent anywhere unless
+your MCP client sends tool output to its own model.
 
-- `task_log.csv`: one row per scanned task (activity, department, SKU class, units, minutes)
-- `volumes.csv`: daily inbound and outbound units by department and SKU class
-- `roster.csv`: workers, their trained activities and a speed factor
+## Domain packs
 
-Everything runs locally on your laptop. Nothing is sent anywhere unless your
-MCP client sends tool output to its own model.
+The MCP server loads tools from **packs**. Warehouse labour is the first one.
+The shared core (column mapping, validation, import reports, the MCP server)
+knows nothing about warehouses, so a later pack for buying, selling or
+merchandising can reuse it and show up in the same server once installed. See
+[docs/domain-packs.md](docs/domain-packs.md).
 
 ## Commands
 
 ```
 sca demo                  generate DC-01 and plan the next day
 sca generate --days 180   generate synthetic data only
+sca template [--out DIR]  write an example export, mapping and shifts template
+sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R.csv] [--volumes V.csv]
+sca backtest [--days 28]  compare the plan with the shifts you ran
 sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
 sca mcp                   start the MCP server (stdio)
@@ -150,10 +205,14 @@ pytest
 - [x] Day-ahead plan with CP-SAT
 - [x] Floor pace check and exceptions re-plan
 - [x] MCP server
+- [x] Import your own task history, with a validation report
+- [x] Backtest against the shifts you actually ran
+- [x] Pack layer so other domains can plug into the same server
+- [ ] Safety-margin setting tuned from the backtest
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline
-- [ ] Connectors for common WMS exports
+- [ ] Ready-made mappings for common WMS exports
 - [ ] Evaluation set of planner questions for the assistant
 
 Ideas and pull requests welcome. Please never commit real company data;

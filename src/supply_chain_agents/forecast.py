@@ -22,7 +22,9 @@ def forecast(volumes: pd.DataFrame, target_date: str, weeks: int = 8) -> pd.Data
         raise ValueError(f"No history before {target_date}")
     hist = hist[hist["date"] >= hist["date"].max() - pd.Timedelta(weeks=weeks)]
     hist = hist.assign(dow=hist["date"].dt.day_of_week)
-    dow_mean = hist[hist["dow"] == target.day_of_week].groupby(GROUP)[FLOWS].mean()
+    same_day = hist[hist["dow"] == target.day_of_week]
+    # Short or gappy history: fall back to the plain average of the window.
+    dow_mean = (same_day if not same_day.empty else hist).groupby(GROUP)[FLOWS].mean()
     # Recent level: last 2 weeks vs whole window, to catch a trend.
     recent = hist[hist["date"] > hist["date"].max() - pd.Timedelta(days=14)]
     ratio = (recent.groupby(GROUP)[FLOWS].mean() / hist.groupby(GROUP)[FLOWS].mean()).clip(0.7, 1.3)
@@ -33,7 +35,8 @@ def forecast(volumes: pd.DataFrame, target_date: str, weeks: int = 8) -> pd.Data
 
 def backtest(volumes: pd.DataFrame, last_days: int = 21) -> dict:
     """Walk forward over the last N days and report the daily error by flow."""
-    dates = sorted(pd.to_datetime(volumes["date"]).dt.date.unique())[-last_days:]
+    all_dates = sorted(pd.to_datetime(volumes["date"]).dt.date.unique())
+    dates = all_dates[1:][-last_days:]  # the first day has no history to forecast from
     errs = {f: [] for f in FLOWS}
     for d in dates:
         fc = forecast(volumes, d.isoformat()).set_index(GROUP)
