@@ -1,3 +1,3 @@
-"""Open source multi-agent labour planner for warehouses."""
+"""Open source multi-agent planner for warehouses: labour and inventory replenishment."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

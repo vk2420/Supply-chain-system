@@ -1,4 +1,4 @@
-"""Command line: demo, generate, template, import, backtest, size, plan, standards, mcp."""
+"""Command line: demo, generate, template, import, backtest, size, plan, standards, inventory, mcp."""
 
 from __future__ import annotations
 
@@ -78,6 +78,37 @@ def cmd_size(args) -> None:
         print(f"warning: {w}", file=sys.stderr)
 
 
+def _inv_cfg(args) -> dict:
+    keys = ["fill_rate", "lead_time", "lead_time_sd", "review_period", "unit_cost", "order_cost",
+            "holding_rate", "lost_sale_cost", "pack_size", "moq", "test_days"]
+    cfg = {k: getattr(args, k) for k in keys}
+    cfg["lost_sales"] = None if args.demand_mode == "auto" else args.demand_mode == "lost"
+    return cfg
+
+
+def cmd_inv_backtest(args) -> None:
+    from .inventory_pack import run_backtest
+    r = run_backtest(args.sales, args.format, args.mapping, args.start, args.end, **_inv_cfg(args))
+    print(json.dumps({k: v for k, v in r.items() if k != "report_markdown"}, indent=2, default=str)
+          if args.json else r["report_markdown"])
+    print(f"\nSaved: {', '.join(r['files'])}", file=sys.stderr)
+
+
+def cmd_inv_plan(args) -> None:
+    from .inventory_pack import run_plan
+    r = run_plan(args.sales, args.stock, args.format, args.mapping, args.start, args.end, **_inv_cfg(args))
+    if args.json:
+        print(json.dumps(r, indent=2, default=str))
+        return
+    for w in r["warnings"]:
+        print("warning:", w)
+    print(f"Parameters for {r['series']} series as of {r['as_of']}. Policy per demand class: {r['choice']}")
+    print(pd.DataFrame(r["preview"]).to_string(index=False))
+    if "orders" in r:
+        print(f"\n{r['orders']} order lines, {r['order_units']:,.0f} units.")
+    print("Saved:", ", ".join(r["files"]))
+
+
 def cmd_mcp(args) -> None:
     from .mcp_server import main
     main()
@@ -132,6 +163,34 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(fn=cmd_size)
 
     sub.add_parser("standards", help="estimate standards and print them").set_defaults(fn=cmd_standards)
+
+    inv = sub.add_parser("inventory", help="replenishment: min-max, (s,Q), (R,S), EOQ, safety stock")
+    isub = inv.add_subparsers(dest="inv_cmd", required=True)
+    for name, fn, help_ in [("backtest", cmd_inv_backtest, "train on one year of sales, test on the next"),
+                            ("plan", cmd_inv_plan, "min / max per SKU today, and orders if you pass --stock")]:
+        s = isub.add_parser(name, help=help_)
+        s.add_argument("sales", help="sales history CSV (generic, or a Kaggle store-item / product-demand file)")
+        s.add_argument("--format", default="auto", choices=["auto", "generic", "store-item", "product-demand"])
+        s.add_argument("--mapping", help="mapping.json with 'columns' for a generic file")
+        s.add_argument("--start", help="ignore sales before this date")
+        s.add_argument("--end", help="ignore sales after this date")
+        s.add_argument("--fill-rate", dest="fill_rate", type=float, default=0.95)
+        s.add_argument("--lead-time", dest="lead_time", type=int, default=7)
+        s.add_argument("--lead-time-sd", dest="lead_time_sd", type=float, default=0.0)
+        s.add_argument("--review-period", dest="review_period", type=int, default=7)
+        s.add_argument("--unit-cost", dest="unit_cost", type=float, default=10.0)
+        s.add_argument("--order-cost", dest="order_cost", type=float, default=20.0)
+        s.add_argument("--holding-rate", dest="holding_rate", type=float, default=0.25)
+        s.add_argument("--shortage-cost", dest="lost_sale_cost", type=float, default=3.0)
+        s.add_argument("--pack-size", dest="pack_size", type=float, default=1.0)
+        s.add_argument("--moq", type=float, default=0.0)
+        s.add_argument("--test-days", dest="test_days", type=int, default=365)
+        s.add_argument("--demand-mode", dest="demand_mode", default="auto", choices=["auto", "lost", "backorder"],
+                       help="unmet demand is lost (retail) or backordered (B2B); auto picks by file format")
+        s.add_argument("--json", action="store_true")
+        if name == "plan":
+            s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+        s.set_defaults(fn=fn)
     sub.add_parser("mcp", help="start the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)

@@ -97,5 +97,7 @@ overtime, flex and shortfall, over the workload.
 | `importer.py` | WMS task export -> task log, volumes, roster |
 | `backtest.py` | plan vs needed vs actually ran |
 | `packs.py`, `labour_pack.py` | pack discovery and the warehouse labour tools |
+| `replenishment.py` | inventory formulas: EOQ, normal loss, fill-rate safety factor, Croston-SBA, demand classes, ABC-XYZ, empirical levels |
+| `inventory_data.py`, `inventory_sim.py`, `inventory_pack.py` | sales import (generic and Kaggle formats), daily replay with train-then-test tuning, replenishment tools |
 | `mcp_server.py` | MCP tools over the agents |
 | `cli.py` | `sca` command |
