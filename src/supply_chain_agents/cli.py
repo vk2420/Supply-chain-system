@@ -1,4 +1,4 @@
-"""Command line: demo, generate, template, import, backtest, plan, standards, inventory, mcp."""
+"""Command line: demo, generate, template, import, backtest, plan, standards, inventory, qcom, mcp."""
 
 from __future__ import annotations
 
@@ -101,6 +101,24 @@ def cmd_mcp(args) -> None:
     main()
 
 
+def cmd_qcom(args) -> None:
+    import json as _json
+
+    from . import qcom_data
+    from .qcom_pack import _load, run
+    if args.qcom_cmd == "demo":
+        p, truth = qcom_data.synthetic(seed=args.seed)
+        out = run(p, truth, title="Quick commerce demo: fictional snack brand")
+    else:
+        p = _load(args.sales, args.eval, args.sample)
+        out = run(p, products_file=args.products, test_days=args.test_days)
+    if args.json:
+        print(_json.dumps(out["summary"], indent=2, default=float))
+    else:
+        print(out["report_markdown"])
+        print("Files:", *out["files"], sep="\n  ")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="sca", description="Multi-agent warehouse labour planner")
     p.add_argument("--version", action="version", version=__version__)
@@ -166,6 +184,20 @@ def main(argv: list[str] | None = None) -> None:
         if name == "plan":
             s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
         s.set_defaults(fn=fn)
+    q = sub.add_parser("qcom", help="quick commerce: lost sales to stockouts, forecast, SKU calls")
+    qsub = q.add_subparsers(dest="qcom_cmd", required=True)
+    s = qsub.add_parser("demo", help="run on a fictional snack brand with hidden true demand")
+    s.add_argument("--seed", type=int, default=11)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_qcom)
+    s = qsub.add_parser("analyse", help="analyse a daily sales CSV or FreshRetailNet-50K parquet")
+    s.add_argument("sales", help="CSV with date, store, product, units (+ optional oos_hours, discount, ...) or .parquet")
+    s.add_argument("--eval", help="FreshRetailNet eval.parquet, appended as the last week")
+    s.add_argument("--products", help="CSV with product, price, unit_cost, commission_rate for margins")
+    s.add_argument("--sample", type=int, help="keep a random sample of this many store x product series")
+    s.add_argument("--test-days", dest="test_days", type=int, default=7)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_qcom)
     sub.add_parser("mcp", help="start the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)

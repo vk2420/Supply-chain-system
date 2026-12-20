@@ -9,10 +9,12 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.3). Two packs: warehouse labour (runs end to end on a
+> Status: early (v0.4). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, backtests against the shifts
-> you ran) and inventory replenishment (min-max, (s,Q), (R,S), EOQ, fill-rate
-> safety stock, trained and tested on public Kaggle sales data). No company
+> you ran), inventory replenishment (min-max, (s,Q), (R,S), EOQ, fill-rate
+> safety stock, trained and tested on public Kaggle sales data), and quick
+> commerce (lost sales to stockouts, forecast, SKU calls, tested on
+> FreshRetailNet-50K). No company
 > data is included in this repository.
 
 ## Why
@@ -125,6 +127,28 @@ On the retail data it hits whatever target it is given on the unseen year:
 95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%, with 57 to
 64% less stock than the rule of thumb.
 
+## Quick commerce
+
+For brands selling through dark stores (Blinkit, Zepto, Swiggy Instamart and
+the like): how many sales stockouts cost you, what demand really was, a
+forecast per SKU and store, and a keep / fix / cut / grow call per SKU with the
+numbers behind it.
+
+```bash
+sca qcom demo                       # fictional snack brand, no data or keys needed
+sca qcom analyse sales.csv          # date, store, product, units (+ oos_hours, discount, ...)
+```
+
+Tested on [FreshRetailNet-50K](https://arxiv.org/abs/2505.16319) (50,000 SKU ×
+store series, 898 front warehouses, hourly stock status; files not included).
+See [docs/quick-commerce.md](docs/quick-commerce.md) for the method and all
+results.
+
+| check | sales taken as demand | this pack |
+|---|---|---|
+| 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
+| forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
+
 ## Use it from Claude (MCP)
 
 Add this to your Claude Desktop config (`claude_desktop_config.json`), or the
@@ -173,6 +197,10 @@ Then ask things like:
 | `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
 | `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
 | `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
+| `qcom_demo` | Quick commerce | the whole pack on a fictional brand, graded against hidden demand |
+| `qcom_analyse` | Quick commerce | lost sales, availability, forecast backtest and SKU calls, with receipts |
+| `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
+| `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
 
 ## How it works
 
@@ -212,7 +240,7 @@ your MCP client sends tool output to its own model.
 ## Domain packs
 
 The MCP server loads tools from **packs**. Warehouse labour is the first one,
-inventory replenishment the second.
+inventory replenishment the second, quick commerce the third.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -230,6 +258,8 @@ sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
+sca qcom demo             quick commerce on a fictional snack brand
+sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
 sca mcp                   start the MCP server (stdio)
 ```
 
