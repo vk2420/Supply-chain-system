@@ -20,7 +20,7 @@ from importlib.metadata import entry_points
 from typing import Callable
 
 ENTRY_POINT_GROUP = "supply_chain_agents.packs"
-BUILTIN = ["supply_chain_agents.labour_pack:pack"]
+BUILTIN = ["supply_chain_agents.labour_pack:pack", "supply_chain_agents.inventory_pack:pack"]
 
 
 @dataclass

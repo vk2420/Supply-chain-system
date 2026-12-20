@@ -1,16 +1,19 @@
 # Supply Chain Agents
 
-An open source, install-once labour planner for warehouses, built as a small
+An open source, install-once planner for warehouses and stock, built as a small
 team of agents. Plug it into Claude (or any MCP client) and ask:
-*"How many people do I need tomorrow, and where?"*
+*"How many people do I need tomorrow, and where?"* or
+*"What should I reorder today, and how much?"*
 
 The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.2). Runs end to end on a synthetic warehouse, and imports
-> your own task history so you can backtest it against the shifts you actually
-> ran. No company data is included in this repository.
+> Status: early (v0.3). Two packs: warehouse labour (runs end to end on a
+> synthetic warehouse, imports your task history, backtests against the shifts
+> you ran) and inventory replenishment (min-max, (s,Q), (R,S), EOQ, fill-rate
+> safety stock, trained and tested on public Kaggle sales data). No company
+> data is included in this repository.
 
 ## Why
 
@@ -91,6 +94,37 @@ Far less over-staffing, but more short days, because the plan has no safety
 margin yet. That trade-off is exactly what a backtest on your own data should
 show you before you trust it.
 
+## Inventory replenishment
+
+Reorder points, min-max levels, order quantities and an order proposal per SKU
+and location, from your sales history:
+
+```bash
+sca inventory backtest sales.csv                 # train on one year, test on the next
+sca inventory plan sales.csv --stock stock.csv   # min / max per SKU today + what to order
+```
+
+It compares the usual days-of-cover rule of thumb with the textbook policies,
+(s,Q), min-max (s,S) and periodic (R,S), with EOQ order sizes and safety stock
+set from a **fill-rate target** through the normal loss function, or from the
+real distribution of past demand for lumpy items. Demand is segmented by
+Syntetos-Boylan class (smooth, erratic, intermittent, lumpy) and ABC; lumpy
+items are forecast with Croston-SBA. Then it **trains**: on the year before the
+test year it corrects each segment's safety factor until the target is met and
+picks the cheapest policy per segment. The test year is never seen.
+
+Tested on two public Kaggle datasets (files not included; see
+[docs/replenishment.md](docs/replenishment.md) for links and all formulas):
+
+| dataset | rule of thumb | this planner (target 95%) |
+|---|---|---|
+| 500 store-item series, daily retail, tested on 2017 | 100% fill, 13.3 days of stock | 95.0% fill, 4.7 days of stock |
+| 2,849 product-warehouse series, lumpy B2B orders, tested on 2016 | 87.9% fill, 16.2 days | 96.7% fill, 30.9 days, 34% lower total cost |
+
+On the retail data it hits whatever target it is given on the unseen year:
+95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%, with 57 to
+64% less stock than the rule of thumb.
+
 ## Use it from Claude (MCP)
 
 Add this to your Claude Desktop config (`claude_desktop_config.json`), or the
@@ -117,6 +151,9 @@ Then ask things like:
 - "W004 and W017 called in sick. Re-plan."
 - "Furniture volume is 20% above forecast. What changes?"
 - "It's 4 hours into the shift and picking has done 90 standard hours. Are we on pace?"
+- "Backtest replenishment on ~/data/sales.csv with a 5-day lead time and a 98% fill rate."
+- "Here is today's stock file. What should I order?"
+- "One SKU sells 40 a day, sd 12, lead time 5 days. Min, max and EOQ?"
 
 ### Tools
 
@@ -133,6 +170,9 @@ Then ask things like:
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
+| `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
+| `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
+| `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
 
 ## How it works
 
@@ -171,7 +211,8 @@ your MCP client sends tool output to its own model.
 
 ## Domain packs
 
-The MCP server loads tools from **packs**. Warehouse labour is the first one.
+The MCP server loads tools from **packs**. Warehouse labour is the first one,
+inventory replenishment the second.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -187,6 +228,8 @@ sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R
 sca backtest [--days 28]  compare the plan with the shifts you ran
 sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
+sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
+sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
 sca mcp                   start the MCP server (stdio)
 ```
 
