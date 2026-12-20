@@ -57,6 +57,8 @@ class WarehouseConfig:
     task_sample_rate: float = 0.05  # share of volume that shows up as scanned tasks
     noise_sigma: float = 0.30  # task-level log-normal noise
     skill_sigma: float = 0.12  # worker-to-worker spread
+    dept_shock_sigma: float = 0.12  # day-to-day swing of one department vs the others
+    cross_trained_share: float = 0.15  # workers also trained for a second department
     extra: dict = field(default_factory=dict)
 
 
@@ -95,17 +97,37 @@ def make_roster(cfg: WarehouseConfig, rng: np.random.Generator) -> pd.DataFrame:
                 "shift": "day" if i % 3 else "evening",
             }
         )
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows)
+    # Home departments in proportion to each department's average workload, and a
+    # few people already trained for a second one. A separate stream keeps the
+    # rest of the generated data the same as before departments were added.
+    drng = np.random.default_rng(cfg.seed + 1000)
+    truth = true_standards().set_index(["activity", "department", "sku_class"])["true_min_per_unit"]
+    load = {d: sum(DEPT_DAILY_UNITS[d] * share * truth[(a, d, c)]
+                   for a in ACTIVITIES for c, share in DEPT_MIX[d].items()) for d in DEPARTMENTS}
+    w = np.array([load[d] for d in DEPARTMENTS]) / sum(load.values())
+    homes = drng.choice(DEPARTMENTS, size=len(df), p=w)
+    df["home_department"] = homes
+    deps = []
+    for h in homes:
+        others = [d for d in DEPARTMENTS if d != h]
+        deps.append(";".join([h, str(drng.choice(others))]) if drng.random() < cfg.cross_trained_share else h)
+    df["departments"] = deps
+    return df
 
 
 def make_volumes(cfg: WarehouseConfig, rng: np.random.Generator) -> pd.DataFrame:
     dates = pd.date_range(cfg.start, periods=cfg.days, freq="D")
+    # Department-level daily swings (a container lands in Bulky, a promotion in
+    # Home Goods), so departments do not always peak on the same day.
+    srng = np.random.default_rng(cfg.seed + 2000)
+    shock = {(t, d): float(srng.lognormal(0, cfg.dept_shock_sigma)) for t in range(len(dates)) for d in DEPARTMENTS}
     rows = []
     for t, day in enumerate(dates):
         trend = 1.0 + 0.10 * t / max(cfg.days - 1, 1)
         dow = DOW_FACTOR[day.day_of_week]
         for d in DEPARTMENTS:
-            level = DEPT_DAILY_UNITS[d] * trend * dow
+            level = DEPT_DAILY_UNITS[d] * trend * dow * shock[t, d]
             for c, share in DEPT_MIX[d].items():
                 if share == 0:
                     continue
@@ -134,6 +156,14 @@ def make_task_log(
     by_activity = {
         a: roster[roster["skills"].str.contains(a)].reset_index(drop=True) for a in ACTIVITIES
     }
+    if "departments" in roster.columns:
+        by_cell = {}
+        for a in ACTIVITIES:
+            for d in DEPARTMENTS:
+                pool = by_activity[a][by_activity[a]["departments"].str.split(";").apply(lambda x, d=d: d in x)]
+                by_cell[a, d] = pool.reset_index(drop=True) if len(pool) else by_activity[a]
+    else:
+        by_cell = {(a, d): by_activity[a] for a in ACTIVITIES for d in DEPARTMENTS}
     rows = []
     # Mean-one log-normal noise so that E[minutes] = units * true * skill.
     mu = -0.5 * cfg.noise_sigma**2
@@ -142,7 +172,7 @@ def make_task_log(
             units_total = v.inbound_units if a in INBOUND_ACTIVITIES else v.outbound_units
             sampled = int(units_total * cfg.task_sample_rate)
             true = truth_idx[(a, v.department, v.sku_class)]
-            pool = by_activity[a]
+            pool = by_cell[a, v.department]
             while sampled > 0:
                 batch = int(min(sampled, rng.integers(1, 41)))
                 sampled -= batch

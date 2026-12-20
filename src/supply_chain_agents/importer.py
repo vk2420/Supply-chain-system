@@ -58,7 +58,8 @@ VOLUMES = Schema(
 ROSTER = Schema(
     "roster",
     [Field("worker_id"), Field("primary_activity"), Field("skills"),
-     Field("skill_factor", "float", min_value=0.1), Field("shift", required=False)],
+     Field("skill_factor", "float", min_value=0.1), Field("shift", required=False),
+     Field("home_department", required=False), Field("departments", required=False)],
     key=["worker_id"],
 )
 
@@ -183,7 +184,11 @@ def derive_volumes(tasks: pd.DataFrame, flows: dict[str, str]) -> pd.DataFrame:
 
 
 def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
-    """Skills = activities a person did often enough; pace = their minutes vs the cell average."""
+    """Skills = activities a person did often enough; pace = their minutes vs the cell average.
+
+    Home department = where they spent most time; departments = home plus any other where they did
+    at least `min_tasks` tasks and 10% of their time (so they are already cross-trained for it).
+    """
     keys = ["activity", "department", "sku_class"]
     cell_rate = tasks.groupby(keys)["minutes"].sum() / tasks.groupby(keys)["units"].sum()
     t = tasks.join(cell_rate.rename("cell_rate"), on=keys)
@@ -197,8 +202,13 @@ def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
         n = len(g)
         raw = float(g["minutes"].sum() / g["std_minutes"].sum())
         factor = 1 + (np.clip(raw, 0.6, 1.6) - 1) * n / (n + 50)
+        dmin = g.groupby("department")["minutes"].sum().sort_values(ascending=False)
+        dcount = g.groupby("department").size()
+        home_dept = dmin.index[0]
+        others = [d for d in dmin.index[1:] if dcount[d] >= min_tasks and dmin[d] >= 0.1 * dmin.sum()]
         rows.append({"worker_id": wid, "primary_activity": primary,
                      "skills": ";".join([primary] + [s for s in skills if s != primary]),
+                     "home_department": home_dept, "departments": ";".join([home_dept] + others),
                      "skill_factor": round(factor, 3), "tasks": n,
                      "last_seen": g["date"].max()})
     return pd.DataFrame(rows)

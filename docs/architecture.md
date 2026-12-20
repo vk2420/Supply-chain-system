@@ -13,6 +13,7 @@ not state one.
 | horizon | question | engine | agent |
 |---|---|---|---|
 | Months ahead | How much volume is coming? | forecast (baseline + backtest) | Volume |
+| Month / quarter | How many permanent people per department, who to cross-train, which rest days? | two-stage MIP over historical days (SCIP) | Workforce |
 | Tomorrow | Who works where? | workload + CP-SAT assignment | Planning |
 | This hour | Are we on pace? Who moves? | pace check + move rules | Floor |
 
@@ -44,6 +45,43 @@ be graded against the truth. Real data can be plugged in through the CSV
 formats in [data-format.md](data-format.md); nothing in this repository comes
 from a real company.
 
+## Core team and cross-department deployment
+
+Hiring is slow and sticky, so headcount is a strategic decision and
+deployment is a daily one.
+
+**Sizing** (`workforce.size_core_team`). Inputs: person-shifts of work per
+day and department (volumes x standards / productive hours) and a
+`WorkforcePolicy` (shifts per week, absence, overtime and flex limits and
+premiums, cross-department speed, training cost, growth). Decisions:
+
+- `core[d]`: permanent people with home department `d` (integer)
+- `cross[d, e]`: people from `d` also trained for `e` (integer, capped at a share of `core[d]`)
+- `off[weekday, d]`: rest days, summing to `(7 - shifts per week) x core[d]`
+
+For every historical day `s`, people present are
+`(1 - absence) x (core[d] - off[weekday(s), d])`; moves, overtime and flex
+then close the gap, and any work still undone carries a penalty. The
+objective is the average daily cost: core shifts paid, training spread over
+the horizon, and the expected overtime, flex and undone work. This is the
+classic flexible-workforce trade-off: one more permanent person costs the
+same every day but only helps on the days the work is there, so the optimum
+sits where that person is busy often enough, and cross-training lets one
+spare person help any department that is busy.
+
+Options compared in the report: the recommendation, the same without
+cross-training, permanent staff only sized for peaks, and the current roster
+(when it has home departments). The last 28 days are held back: the team is
+chosen on earlier days and tested on those.
+
+**Daily deployment** (`workforce.deploy_day`). CP-SAT places each person on
+one (department, activity) they are trained for, cross-department at 85%
+speed. Overtime is capped per person in the cell, flex hours by the site
+pool. Priorities, from most to least costly: undone work, flex hours,
+overtime hours, people out of their home department, people used, people
+off their primary activity. Core coverage for the day is the workload minus
+overtime, flex and shortfall, over the workload.
+
 ## Code map
 
 | module | role |
@@ -51,7 +89,8 @@ from a real company.
 | `synthetic.py` | fictional DC-01: roster, volumes, task log, hidden truth |
 | `standards.py` | pooled minutes-per-unit estimates and grading |
 | `forecast.py` | baseline forecast and walk-forward backtest |
-| `planner.py` | workload hours and CP-SAT assignment |
+| `planner.py` | workload hours and CP-SAT assignment (site as one pool) |
+| `workforce.py` | core team sizing (MIP) and cross-department daily deployment (CP-SAT) |
 | `floor.py` | intraday pace and suggested moves |
 | `agents.py` | the agents and the report |
 | `core.py` | domain-neutral schemas, column mapping, validation |

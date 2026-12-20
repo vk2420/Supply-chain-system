@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from . import importer, synthetic, workspace
+from . import importer, synthetic, workforce, workspace
 from .agents import (BacktestAgent, Coordinator, DataAgent, ExceptionsAgent, FloorAgent,
-                     ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent)
+                     ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent, WorkforceAgent)
 from .packs import Pack
 
 INSTRUCTIONS = (
     "Warehouse labour planning. Numbers come only from these tools: never estimate a "
     "headcount, a standard or a forecast yourself. With the user's own data: "
     "write_import_templates -> import_history (show the import report) -> backtest_plan -> "
-    "run_daily_cycle. Without data: generate_demo_warehouse first. During a shift use "
-    "check_floor_pace; for absences or volume surprises use replan_exception."
+    "run_daily_cycle. Without data: generate_demo_warehouse first. For how many permanent "
+    "people to keep, who to cross-train and rest days (monthly or quarterly) use size_core_team; "
+    "the daily plan then deploys that fixed team across departments before using overtime or "
+    "flex people. During a shift use check_floor_pace; for absences or volume surprises use "
+    "replan_exception."
 )
 
 
@@ -74,6 +77,21 @@ def backtest_plan(window_days: int = 28) -> dict:
     return BacktestAgent().run(window_days).to_dict()
 
 
+def size_core_team(growth_pct: float = 0.0, days_per_week: float = 6.0, absence_rate: float = 0.05,
+                   flex_max_people: int = 15, overtime_max_share: float = 0.15,
+                   training_cost_shifts: float = 10.0, holdout_days: int = 28) -> dict:
+    """Size the permanent team per department, who to cross-train and rest days, covering every
+    historical day with the same team plus cross-department moves, overtime and a small flex pool.
+    Compares with no cross-training, staffing for peaks and the current roster. Saves the policy
+    so daily plans use the same overtime and flex limits."""
+    policy = workforce.load_policy()
+    policy = workforce.WorkforcePolicy.from_dict({
+        **policy.__dict__, "growth_pct": growth_pct, "days_per_week": days_per_week,
+        "absence_rate": absence_rate, "flex_max_people": flex_max_people,
+        "overtime_max_share": overtime_max_share, "training_cost_shifts": training_cost_shifts})
+    return WorkforceAgent().run(policy, holdout_days).to_dict()
+
+
 def run_daily_cycle(date: str, absent_workers: list[str] | None = None) -> dict:
     """Run the full cycle (data check, standards, forecast, plan) and return a markdown report."""
     return Coordinator().run_day(date, absent_workers)
@@ -82,9 +100,9 @@ def run_daily_cycle(date: str, absent_workers: list[str] | None = None) -> dict:
 def pack() -> Pack:
     return Pack(
         name="warehouse-labour",
-        description="Labour standards, volume forecast, day plan, floor pace and backtest for warehouses",
+        description="Labour standards, volume forecast, core team sizing, cross-department day plan, floor pace and backtest for warehouses",
         instructions=INSTRUCTIONS,
         tools=[generate_demo_warehouse, write_import_templates, import_history, check_data,
                estimate_standards, forecast_volume, plan_day, check_floor_pace, replan_exception,
-               backtest_plan, run_daily_cycle],
+               backtest_plan, size_core_team, run_daily_cycle],
     )

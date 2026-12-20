@@ -10,7 +10,9 @@ headcount on its own.
       |-- DataAgent        checks the input files and flags gaps
       |-- StandardsAgent   minutes per unit by activity, department, SKU class
       |-- VolumeAgent      forecast units for the day
-      |-- PlanningAgent    workload hours and who goes where (CP-SAT)
+      |-- WorkforceAgent   core headcount per department, cross-training, rest days
+      |-- PlanningAgent    workload hours and who goes where (CP-SAT), across
+      |                    departments when the roster has home departments
       |-- FloorAgent       hourly pace check and suggested moves
       |-- ExceptionsAgent  re-plans for absences or surprise volume
       |-- ImportAgent      turns a WMS task export into the files above
@@ -23,7 +25,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import backtest, floor, forecast, importer, planner, standards, workspace
+from . import backtest, floor, forecast, importer, planner, standards, workforce, workspace
 
 
 @dataclass
@@ -108,21 +110,67 @@ class PlanningAgent:
         fc = fc if fc is not None else workspace.load("forecast.csv")
         std = workspace.load("standards.csv")
         roster = workspace.load("roster.csv")
-        plan = planner.plan_day(fc, std, roster, assumptions, absent, workspace.activity_flows())
+        flows = workspace.activity_flows()
+        if "home_department" in roster.columns:
+            plan = workforce.deploy_day(fc, std, roster, assumptions, workforce.load_policy(), absent, flows)
+        else:
+            plan = planner.plan_day(fc, std, roster, assumptions, absent, flows)
         s, a = plan["summary"], plan["assignments"]
         workspace.save(s, "plan_summary.csv")
         workspace.save(a, "plan_assignments.csv")
         workspace.save(plan["workload"], "plan_workload.csv")
         warnings = [f"{r.activity}: {r.shortfall_hours} standard hours not covered"
                     for r in s.itertuples() if r.shortfall_hours > 0]
-        return AgentResult(
-            self.name,
-            f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
-            f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).",
-            {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
-             "solver_status": s.attrs["solver_status"],
-             "productive_hours_per_person": plan["assumptions"].productive_hours},
-            warnings)
+        data = {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
+                "solver_status": s.attrs["solver_status"],
+                "productive_hours_per_person": plan["assumptions"].productive_hours}
+        text = (f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
+                f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).")
+        if "by_department" in plan:
+            workspace.save(plan["by_department"], "plan_by_department.csv")
+            data.update({"by_department": _records(plan["by_department"]), "moves": _records(plan["moves"]),
+                         "core_coverage_pct": plan["core_coverage_pct"], "flex_people": plan["flex_people"]})
+            ot = float(s["overtime_hours"].sum())
+            text += (f" Core coverage {plan['core_coverage_pct']}%: {len(plan['moves'])} people work outside "
+                     f"their home department, {ot:.1f} overtime hours, {plan['flex_people']} flex people.")
+        return AgentResult(self.name, text, data, warnings)
+
+
+class WorkforceAgent:
+    """Strategic level: how many permanent people, who to cross-train, when to give rest days."""
+
+    name = "workforce"
+
+    def run(self, policy: workforce.WorkforcePolicy | None = None, holdout_days: int = 28,
+            assumptions: planner.ShiftAssumptions | None = None) -> AgentResult:
+        policy = policy or workforce.load_policy()
+        assumptions = assumptions or planner.ShiftAssumptions()
+        std = (workspace.load("standards.csv") if workspace.path("standards.csv").exists()
+               else standards.estimate_standards(workspace.load("task_log.csv")))
+        roster = workspace.load("roster.csv") if workspace.path("roster.csv").exists() else None
+        need = workforce.department_need(workspace.load("volumes.csv"), std, workspace.activity_flows(),
+                                         assumptions.productive_hours)
+        res = workforce.size_core_team(need, policy, roster, holdout_days)
+        workforce.save_policy(policy)
+        workspace.save(res["team"], "core_team.csv")
+        workspace.save(res["cross_training"], "cross_training.csv")
+        workspace.save(res["rest_days"], "rest_days.csv")
+        workspace.save(res["days"], "core_coverage_by_day.csv")
+        md = workforce.report(res)
+        (workspace.home() / "workforce_report.md").write_text(md)
+        rec = res["options"]["recommended"]
+        warnings = []
+        if res["holdout"] and res["holdout"]["days_with_unmet_work"]:
+            warnings.append(f"On the {holdout_days} held-back days the team left work undone on "
+                            f"{res['holdout']['days_with_unmet_work']} day(s); consider growth_pct or a bigger flex pool.")
+        summary = (f"Core team of {rec['core_headcount']} ({', '.join(f'{r.department} {r.core_headcount}' for r in res['team'].itertuples())}), "
+                   f"{rec['cross_trained_people']} cross-trained; core coverage {rec['core_coverage_pct']}%.")
+        return AgentResult(self.name, summary,
+                           {"team": _records(res["team"]), "cross_training": _records(res["cross_training"]),
+                            "rest_days": _records(res["rest_days"]), "options": res["options"],
+                            "holdout": res["holdout"], "policy": res["policy"],
+                            "cross_training_saving_shifts_per_week": res["cross_training_saving_shifts_per_week"],
+                            "report_markdown": md}, warnings)
 
 
 class FloorAgent:
@@ -227,6 +275,17 @@ class Coordinator:
             for s in plan.data["summary"]:
                 lines.append(f"| {s['activity']} | {s['workload_hours']} | {s['required_fte']} | "
                              f"{s['headcount']} | {s['shortfall_hours']} | {s['cross_trained_moves']} |")
+            if "by_department" in plan.data:
+                lines += ["", f"**Core coverage {plan.data['core_coverage_pct']}%** (work done by the permanent team "
+                          "in normal hours).", "",
+                          "| department | workload h | headcount | from other depts | overtime h | flex h | shortfall h |",
+                          "|---|---:|---:|---:|---:|---:|---:|"]
+                bd = pd.DataFrame(plan.data["by_department"]).groupby("department")[
+                    ["workload_hours", "headcount", "from_other_departments", "overtime_hours", "flex_hours",
+                     "shortfall_hours"]].sum().round(2)
+                for d, r in bd.iterrows():
+                    lines.append(f"| {d} | {r.workload_hours} | {int(r.headcount)} | {int(r.from_other_departments)} | "
+                                 f"{r.overtime_hours} | {r.flex_hours} | {r.shortfall_hours} |")
             lines += ["", f"Each person gives {plan.data['productive_hours_per_person']:.2f} productive hours "
                       "(shift minus breaks, times utilisation), adjusted for their own speed."]
         std = next((r for r in results if r.agent == "standards"), None)
