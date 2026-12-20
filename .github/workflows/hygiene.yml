@@ -1,0 +1,25 @@
+name: repo hygiene
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check for company data, data files, big files, secrets and broken links
+        env:
+          # Private list of terms that must never appear in this repo.
+          # Set it under Settings > Secrets and variables > Actions.
+          SCA_BLOCKED_TERMS: ${{ secrets.SCA_BLOCKED_TERMS }}
+        run: python3 scripts/repo_hygiene.py

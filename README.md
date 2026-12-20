@@ -21,6 +21,32 @@ right headcount moves with it. This project measures work in **minutes per
 unit by activity, department and SKU class**, then turns forecast units into
 standard hours and standard hours into people.
 
+## What's inside
+
+[![test](https://github.com/vk2420/Supply-chain-system/actions/workflows/test.yml/badge.svg)](https://github.com/vk2420/Supply-chain-system/actions/workflows/test.yml)
+[![repo hygiene](https://github.com/vk2420/Supply-chain-system/actions/workflows/hygiene.yml/badge.svg)](https://github.com/vk2420/Supply-chain-system/actions/workflows/hygiene.yml)
+
+One install gives you a set of **domain packs**. Each pack answers one
+planning question with code you can test, and shows up as tools in Claude or
+any MCP client.
+
+| pack | the question it answers | status |
+|---|---|---|
+| Labour: daily plan | How many people do I need tomorrow, in which activity? | available |
+| Labour: core team sizing | How many permanent people per department, and whom to cross-train? | [in review](https://github.com/vk2420/Supply-chain-system/pull/1) |
+| Inventory replenishment | When and how much should I reorder, per SKU? | [in review](https://github.com/vk2420/Supply-chain-system/pull/2) |
+| Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
+
+**Try it in 60 seconds** (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv tool install git+https://github.com/vk2420/Supply-chain-system
+sca demo
+```
+
+No account, API key or data of your own needed: `sca demo` builds a
+synthetic warehouse and plans its next day on your laptop.
+
 ## Install (one time)
 
 You need [uv](https://docs.astral.sh/uv/) (or pipx).
@@ -215,8 +241,12 @@ pytest
 - [ ] Ready-made mappings for common WMS exports
 - [ ] Evaluation set of planner questions for the assistant
 
-Ideas and pull requests welcome. Please never commit real company data;
-use the synthetic generator for examples and tests.
+## Contributing
+
+Ideas and pull requests are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md): it covers the house rules (no company
+data, code makes the numbers, offline tests), setup, and how to propose a new
+domain pack. CI runs the tests and a hygiene check on every pull request.
 
 ## License
 

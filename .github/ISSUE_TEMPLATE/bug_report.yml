@@ -1,0 +1,35 @@
+name: Bug report
+description: Something gave a wrong number, crashed or did not install.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please never paste real company data here. Reproduce with `sca generate` (synthetic data) or describe the shape of your data instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands or the question you asked through MCP. Synthetic data only.
+      placeholder: |
+        sca generate --days 120
+        sca plan --date 2026-03-02
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and setup
+      description: Output of `sca --version` if available, Python version, OS, MCP client.
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output or report
+      render: shell

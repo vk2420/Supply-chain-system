@@ -1,0 +1,41 @@
+name: New domain pack proposal
+description: Propose a pack for another supply chain job (buying, selling, merchandising, transport, ...).
+labels: ["pack proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A pack is a set of deterministic engines plus MCP tools that plug into the shared core. Read [docs/domain-packs.md](https://github.com/vk2420/Supply-chain-system/blob/main/docs/domain-packs.md) first.
+  - type: textarea
+    id: decision
+    attributes:
+      label: Which decision does it help someone make?
+      description: Who makes it, how often, and what goes wrong today.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Data it needs
+      description: The columns a user would export from their system, and which are optional.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: The calculation or solver that produces the numbers. Models may explain results, never produce them.
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: How it will be tested offline
+      description: The synthetic data or public dataset, the backtest, and the metric that proves it beats a simple rule.
+    validations:
+      required: true
+  - type: textarea
+    id: tools
+    attributes:
+      label: MCP tools and example questions
+      description: Tool names and three questions a user would ask in Claude.
