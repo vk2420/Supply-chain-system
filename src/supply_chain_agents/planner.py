@@ -115,11 +115,16 @@ def assign(
     return sdf, adf
 
 
-def plan_day(fc, standards, roster, assumptions=None, absent=None, flows=None):
+def plan_day(fc, standards, roster, assumptions=None, absent=None, flows=None, uplift=None):
+    """uplift: {activity: factor} safety margin on forecast hours (see margin.py)."""
     assumptions = assumptions or ShiftAssumptions()
     flows = flows or DEFAULT_FLOWS
+    uplift = uplift or {}
     wl = workload(fc, standards, flows)
-    demand = wl.groupby("activity")["hours"].sum().reindex(list(flows)).dropna().to_dict()
+    forecast_h = wl.groupby("activity")["hours"].sum().reindex(list(flows)).dropna().to_dict()
+    demand = {a: h * uplift.get(a, 1.0) for a, h in forecast_h.items()}
     summary, assignments = assign(demand, roster, assumptions, absent)
+    summary.insert(1, "forecast_hours", summary["activity"].map(forecast_h).round(2))
+    summary.insert(2, "margin_uplift", summary["activity"].map(lambda a: uplift.get(a, 1.0)))
     return {"workload": wl, "summary": summary, "assignments": assignments,
             "assumptions": assumptions}

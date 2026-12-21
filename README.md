@@ -32,9 +32,24 @@ You need [uv](https://docs.astral.sh/uv/) (or pipx).
 
 ```bash
 uv tool install git+https://github.com/vk2420/Supply-chain-system
-sca demo
+sca brief --demo
 ```
 
+`sca brief --demo` builds a fictional warehouse and a fictional snack brand and
+prints a one-page **daily brief**: tomorrow's headcount per activity, today's
+reorders and the dark-store SKUs that keep running out, each line with the
+numbers that produced it:
+
+```
+- People: 126 on shift for 2026-05-05 (planned to cover 80% of days), 4 spare.
+- Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
+- Stockout risks: 422 store-SKUs ran out on 2+ of the last 7 days; 1,046 units (5% of demand) lost this week.
+
+| picking | 39 | 6,298 units outbound forecast (+2% on the usual Tuesday) = 260 standard hours;
+            x1.05 safety margin -> 274 h / 6.8 h per person; 13 borrowed from another activity |
+```
+
+See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
 `sca demo` builds a fictional warehouse called **DC-01** (three departments:
 Furniture, Home Goods, Bulky; 130 workers; 120 days of history) and plans the
 next day:
@@ -87,14 +102,19 @@ three headcounts per activity: what it would have planned, what the work that
 actually arrived needed at standard pace, and what you ran. On the demo site,
 which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 
-| | over-staffed (person-days) | short-staffed (person-days) |
-|---|---:|---:|
-| shifts the site ran | 295.5 | 38.1 |
-| this planner | 87.6 | 53.3 |
+| | over-staffed (person-days) | short-staffed (person-days) | days short |
+|---|---:|---:|---:|
+| shifts the site ran | 295.5 | 38.1 | 12 |
+| plan straight to the forecast | 87.6 | 53.3 | 15 |
+| plan with the default safety margin (cover 80% of days) | 225.2 | 12.9 | 4 |
 
-Far less over-staffing, but more short days, because the plan has no safety
-margin yet. That trade-off is exactly what a backtest on your own data should
-show you before you trust it.
+A forecast is a middle guess, so planning exactly to it leaves the floor short
+on roughly every other day. The **safety margin** lifts each activity's hours
+by the forecast miss that a chosen share of recent days stayed under, like
+safety stock for people. One knob, `target_coverage`; `sca backtest --sweep`
+prints the whole trade-off so you can pick it on your own data, and
+`sca margin set --short-cost 3 --over-cost 1` picks it from what a short and a
+surplus person-day cost you. Details in [docs/safety-margin.md](docs/safety-margin.md).
 
 ## Inventory replenishment
 
@@ -169,6 +189,8 @@ For Claude Code: `claude mcp add supply-chain-agents -- uvx --from git+https://g
 
 Then ask things like:
 
+- "Give me today's brief." (or "...on demo data")
+- "Show me the safety margin trade-off, then set it so a short day counts 3x a surplus one."
 - "Generate the demo warehouse and plan tomorrow."
 - "Import ~/exports/tasks_q3.csv with my mapping and tell me what was dropped."
 - "Backtest the last 4 weeks against the shifts we ran."
@@ -194,6 +216,9 @@ Then ask things like:
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
+| `safety_margin_tradeoff` | Backtest | over vs short staffing at several safety margins |
+| `set_safety_margin` | Planning | target share of days covered, or from the cost of short vs surplus |
+| `daily_brief` | Coordinator | headcount, reorders and stockout risks in one page, each with its reason |
 | `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
 | `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
 | `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
