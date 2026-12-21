@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import importer, synthetic, workspace
+from . import backtest, importer, margin, synthetic, workspace
 from .agents import (BacktestAgent, Coordinator, DataAgent, ExceptionsAgent, FloorAgent,
                      ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent)
 from .packs import Pack
@@ -12,7 +12,9 @@ INSTRUCTIONS = (
     "headcount, a standard or a forecast yourself. With the user's own data: "
     "write_import_templates -> import_history (show the import report) -> backtest_plan -> "
     "run_daily_cycle. Without data: generate_demo_warehouse first. During a shift use "
-    "check_floor_pace; for absences or volume surprises use replan_exception."
+    "check_floor_pace; for absences or volume surprises use replan_exception. Plans carry a "
+    "safety margin (target share of days covered, default 80%); show safety_margin_tradeoff "
+    "before changing it with set_safety_margin, and let the user pick the row."
 )
 
 
@@ -74,6 +76,28 @@ def backtest_plan(window_days: int = 28) -> dict:
     return BacktestAgent().run(window_days).to_dict()
 
 
+def safety_margin_tradeoff(window_days: int = 28) -> dict:
+    """Backtest the plan at several safety margins: over-staffed vs short-staffed person-days and days short."""
+    r = backtest.sweep(window_days)
+    return {"rows": r["rows"], "window": r["window"], "report_markdown": r["report_markdown"],
+            "current_policy": margin.load_policy().__dict__}
+
+
+def set_safety_margin(target_coverage: float | None = None, short_cost: float | None = None,
+                      over_cost: float | None = None, off: bool = False) -> dict:
+    """Set the labour plan's safety margin: a target share of activity-days covered (0-1), or the cost of a
+    short person-day and of a surplus one (target = short / (short + over)), or off."""
+    if off:
+        pol = margin.MarginPolicy(target_coverage=None)
+    elif short_cost is not None and over_cost is not None:
+        pol = margin.MarginPolicy.from_costs(short_cost, over_cost)
+    elif target_coverage is not None and 0 < target_coverage < 1:
+        pol = margin.MarginPolicy(target_coverage=target_coverage)
+    else:
+        raise ValueError("give target_coverage between 0 and 1, or short_cost and over_cost, or off=True")
+    return {"saved": margin.save_policy(pol), "policy": pol.__dict__}
+
+
 def run_daily_cycle(date: str, absent_workers: list[str] | None = None) -> dict:
     """Run the full cycle (data check, standards, forecast, plan) and return a markdown report."""
     return Coordinator().run_day(date, absent_workers)
@@ -86,5 +110,5 @@ def pack() -> Pack:
         instructions=INSTRUCTIONS,
         tools=[generate_demo_warehouse, write_import_templates, import_history, check_data,
                estimate_standards, forecast_volume, plan_day, check_floor_pace, replan_exception,
-               backtest_plan, run_daily_cycle],
+               backtest_plan, safety_margin_tradeoff, set_safety_margin, run_daily_cycle],
     )

@@ -1,4 +1,4 @@
-"""Command line: demo, generate, template, import, backtest, plan, standards, inventory, qcom, mcp."""
+"""Command line: brief, demo, generate, template, import, backtest, margin, plan, standards, inventory, qcom, mcp."""
 
 from __future__ import annotations
 
@@ -61,8 +61,49 @@ def cmd_import(args) -> None:
 
 
 def cmd_backtest(args) -> None:
+    if args.sweep:
+        from . import backtest
+        r = backtest.sweep(args.days)
+        print(json.dumps(r["rows"], indent=2, default=str) if args.json else r["report_markdown"])
+        return
     res = BacktestAgent().run(args.days)
     print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
+
+
+def cmd_margin(args) -> None:
+    from . import margin
+    if args.margin_cmd == "set":
+        if args.off:
+            pol = margin.MarginPolicy(target_coverage=None)
+        elif args.short_cost is not None and args.over_cost is not None:
+            pol = margin.MarginPolicy.from_costs(args.short_cost, args.over_cost)
+        elif args.coverage is not None:
+            if not 0 < args.coverage < 1:
+                raise ValueError("--coverage must be between 0 and 1, e.g. 0.8")
+            pol = margin.MarginPolicy(target_coverage=args.coverage)
+        else:
+            raise ValueError("give --coverage, or --short-cost and --over-cost, or --off")
+        if args.lookback:
+            pol.lookback_days = args.lookback
+        print(f"Saved {margin.save_policy(pol)}")
+    pol = margin.load_policy()
+    cov = "off (plan straight to the forecast)" if pol.target_coverage is None else f"{pol.target_coverage:.0%} of activity-days"
+    print(f"Safety margin: cover {cov}, learned from the last {pol.lookback_days} days of forecast misses.")
+    print("See the trade-off with `sca backtest --sweep`.")
+
+
+def cmd_brief(args) -> None:
+    from . import brief
+    if args.demo:
+        out = brief.demo()
+    else:
+        out = brief.build(args.date, args.qcom_sales, args.stock, args.stock_level, args.absent,
+                          args.lead_time, args.fill_rate)
+    if args.json:
+        print(json.dumps({k: v for k, v in out.items() if k != "report_markdown"}, indent=2, default=str))
+    else:
+        print(out["report_markdown"])
+        print("\nSaved:", ", ".join(out["files"]), file=sys.stderr)
 
 
 def _inv_cfg(args) -> dict:
@@ -152,8 +193,32 @@ def main(argv: list[str] | None = None) -> None:
 
     s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")
     s.add_argument("--days", type=int, default=28)
+    s.add_argument("--sweep", action="store_true", help="repeat at several safety margins: over vs short trade-off")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_backtest)
+
+    m = sub.add_parser("margin", help="show or set the labour plan's safety margin")
+    msub = m.add_subparsers(dest="margin_cmd", required=True)
+    msub.add_parser("show", help="print the current margin policy").set_defaults(fn=cmd_margin)
+    s = msub.add_parser("set", help="set the target share of days covered")
+    s.add_argument("--coverage", type=float, help="e.g. 0.8 = plan so 80%% of activity-days are fully covered")
+    s.add_argument("--short-cost", dest="short_cost", type=float, help="cost of one person-day short")
+    s.add_argument("--over-cost", dest="over_cost", type=float, help="cost of one surplus person-day")
+    s.add_argument("--lookback", type=int, help="days of forecast misses to learn from (default 56)")
+    s.add_argument("--off", action="store_true", help="no margin: plan straight to the forecast")
+    s.set_defaults(fn=cmd_margin)
+
+    s = sub.add_parser("brief", help="one-page daily brief: headcount, reorders, stockout risks, with reasons")
+    s.add_argument("--demo", action="store_true", help="build a fictional site and brand first (no data needed)")
+    s.add_argument("--date", help="day to staff, default: day after the last history date")
+    s.add_argument("--qcom-sales", dest="qcom_sales", help="dark-store daily sales CSV with oos_hours")
+    s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+    s.add_argument("--stock-level", dest="stock_level", choices=["store", "city"], help="what 'location' in --stock is")
+    s.add_argument("--lead-time", dest="lead_time", type=int, help="days from order to stock (default 3)")
+    s.add_argument("--fill-rate", dest="fill_rate", type=float, help="target fill rate for reorders (default 0.95)")
+    s.add_argument("--absent", nargs="*", default=[], help="absent worker ids")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_brief)
 
     sub.add_parser("standards", help="estimate standards and print them").set_defaults(fn=cmd_standards)
 

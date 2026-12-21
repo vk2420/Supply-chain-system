@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from supply_chain_agents import backtest, importer, standards, synthetic
+from supply_chain_agents import backtest, importer, margin, standards, synthetic
 from supply_chain_agents.core import Field, Schema, validate
 from supply_chain_agents.packs import available
 
@@ -72,11 +72,14 @@ def test_template_import_and_plan(tmp_path, monkeypatch):
 def test_backtest_on_demo(tmp_path, monkeypatch):
     monkeypatch.setenv("SCA_HOME", str(tmp_path))
     synthetic.write(synthetic.generate(synthetic.WarehouseConfig(days=90, seed=4)), tmp_path)
-    s = backtest.run(window_days=21)
+    s = backtest.run(window_days=21, policy=margin.MarginPolicy(target_coverage=None))
     assert s["days"] == 21
     # The demo site staffs from last week's volume plus 8%, so it over-staffs more than the plan.
     assert s["plan_over_person_days"] < s["actual_over_person_days"]
     assert (tmp_path / "backtest_report.md").exists()
+    # With the default safety margin the plan is short less often than the shifts that were run.
+    d = backtest.run(window_days=21)
+    assert d["plan_short_person_days"] < d["actual_short_person_days"]
 
 
 def test_labour_pack_is_registered():
