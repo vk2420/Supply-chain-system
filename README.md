@@ -225,6 +225,7 @@ Then ask things like:
 | `qcom_demo` | Quick commerce | the whole pack on a fictional brand, graded against hidden demand |
 | `qcom_analyse` | Quick commerce | lost sales, availability, forecast backtest and SKU calls, with receipts |
 | `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
+| `check_answer` | all packs | finds numbers, dates and ids in a draft answer that no tool returned, or that belong to another item |
 | `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
 
 ## How it works
@@ -307,6 +308,7 @@ pytest
 - [x] Backtest against the shifts you actually ran
 - [x] Pack layer so other domains can plug into the same server
 - [ ] Safety-margin setting tuned from the backtest
+- [x] Check a draft answer against the tool results (`check_answer`)
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

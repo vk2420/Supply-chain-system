@@ -69,9 +69,9 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
             why += f"; SHORT by {s['shortfall_hours']:.0f} h even with everyone on"
         rows.append({"activity": s["activity"], "headcount": int(s["headcount"]), "because": why})
     return {"date": date, "headcount": int(sum(r["headcount"] for r in rows)),
-            "spare": len(plan["spare_workers"]), "absent": len(absent or []),
+            "spare": len(plan["spare_workers"]), "absent": plan["absent"],
             "target_coverage": plan["safety_margin"]["target_coverage"],
-            "rows": rows, "warnings": res["planning"]["warnings"]}
+            "rows": rows, "warnings": [w for r in run["results"] for w in r["warnings"]]}
 
 
 # ------------------------------------------------------- 2. risks (dark stores)
@@ -131,10 +131,11 @@ def demand_matrix(panel: qcom_data.Panel, demand: np.ndarray, level: str) -> Dem
     return DemandMatrix(ids, panel.dates, y, ValidationReport("recovered_demand", len(ids), len(ids)))
 
 
-def reorders(m: DemandMatrix, stock: pd.DataFrame, cfg: InventoryConfig | None = None, top: int = 15) -> dict:
+def reorders(m: DemandMatrix, stock: pd.DataFrame, cfg: InventoryConfig | None = None, top: int = 15,
+             missing_is_zero: bool = False) -> dict:
     cfg = cfg or InventoryConfig()
     params = inventory_sim.current_parameters(m, cfg, None)
-    orders = inventory_sim.propose_orders(params, stock, cfg)
+    orders = inventory_sim.propose_orders(params, stock, cfg, missing_is_zero)
     workspace.save(orders, "brief_orders.csv")
     rows = []
     for o in orders.head(top).itertuples():
@@ -146,7 +147,7 @@ def reorders(m: DemandMatrix, stock: pd.DataFrame, cfg: InventoryConfig | None =
     urgent = orders[orders["days_of_cover"] < cfg.lead_time]
     return {"lines": int(len(orders)), "units": float(orders["order_qty"].sum()),
             "urgent_lines": int(len(urgent)), "lead_time_days": cfg.lead_time, "fill_rate": cfg.fill_rate,
-            "rows": rows, "file": str(workspace.path("brief_orders.csv")),
+            "rows": rows, "warnings": orders.attrs["warnings"], "file": str(workspace.path("brief_orders.csv")),
             "method": "min-max per item and location on recovered demand (inventory_sim.current_parameters)"}
 
 
@@ -158,7 +159,8 @@ def load_config() -> dict:
 
 def build(date: str | None = None, qcom_sales: str | None = None, stock: str | None = None,
           stock_level: str | None = None, absent: list[str] | None = None,
-          lead_time: int | None = None, fill_rate: float | None = None) -> dict:
+          lead_time: int | None = None, fill_rate: float | None = None,
+          missing_stock_is_zero: bool | None = None) -> dict:
     cfg = load_config()
     qcom_sales = qcom_sales or cfg.get("qcom_sales")
     stock = stock or cfg.get("stock")
@@ -177,7 +179,8 @@ def build(date: str | None = None, qcom_sales: str | None = None, stock: str | N
             level = stock_level or cfg.get("stock_level") or _guess_level(panel, st)
             ic = InventoryConfig(lead_time=lead_time or cfg.get("lead_time", 3),
                                  review_period=1, fill_rate=fill_rate or cfg.get("fill_rate", 0.95))
-            out["reorders"] = reorders(demand_matrix(panel, demand, level), st, ic)
+            out["reorders"] = reorders(demand_matrix(panel, demand, level), st, ic,
+                                      missing_is_zero=missing_stock_is_zero or cfg.get("missing_stock_is_zero", False))
             out["reorders"]["stock_level"] = level
             out["sections"].append("reorders")
         else:
@@ -185,6 +188,7 @@ def build(date: str | None = None, qcom_sales: str | None = None, stock: str | N
     else:
         out["skipped"]["risks"] = "no quick commerce sales file (date, store, product, units, oos_hours)"
         out["skipped"]["reorders"] = "needs the quick commerce sales file and a stock file"
+    out["warnings"] = [f"{s}: {w}" for s in ("people", "reorders") for w in out.get(s, {}).get("warnings", [])]
     out["report_markdown"] = markdown(out)
     workspace.home().mkdir(parents=True, exist_ok=True)
     workspace.path("brief.md").write_text(out["report_markdown"])
@@ -214,11 +218,13 @@ def markdown(b: dict) -> str:
         head.append(f"**Stockout risks:** {k['series_at_risk']} store-SKUs ran out on 2+ of the last 7 days; "
                     f"{k['lost_units_last7']:,.0f} units ({k['lost_share_last7']:.0%} of demand) lost this week.")
     L += [f"- {h}" for h in head] + [""]
+    if b.get("warnings"):
+        L += ["**Check before you act:**", ""] + [f"- {w}" for w in b["warnings"]] + [""]
     if "people" in b:
         p = b["people"]
         L += [f"## 1. Headcount for {p['date']}", "", "| activity | people | because |", "|---|---:|---|"]
         L += [f"| {r['activity']} | {r['headcount']} | {r['because']} |" for r in p["rows"]]
-        L += [f"- warning: {w}" for w in p["warnings"]] + [""]
+        L += [""]
     if "reorders" in b:
         r = b["reorders"]
         L += [f"## 2. Reorders ({r['stock_level']} level, top {len(r['rows'])} of {r['lines']})", "",

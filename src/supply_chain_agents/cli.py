@@ -98,7 +98,7 @@ def cmd_brief(args) -> None:
         out = brief.demo()
     else:
         out = brief.build(args.date, args.qcom_sales, args.stock, args.stock_level, args.absent,
-                          args.lead_time, args.fill_rate)
+                          args.lead_time, args.fill_rate, args.missing_stock_is_zero)
     if args.json:
         print(json.dumps({k: v for k, v in out.items() if k != "report_markdown"}, indent=2, default=str))
     else:
@@ -124,7 +124,8 @@ def cmd_inv_backtest(args) -> None:
 
 def cmd_inv_plan(args) -> None:
     from .inventory_pack import run_plan
-    r = run_plan(args.sales, args.stock, args.format, args.mapping, args.start, args.end, **_inv_cfg(args))
+    r = run_plan(args.sales, args.stock, args.format, args.mapping, args.start, args.end,
+                 missing_stock_is_zero=args.missing_stock_is_zero, **_inv_cfg(args))
     if args.json:
         print(json.dumps(r, indent=2, default=str))
         return
@@ -213,6 +214,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--date", help="day to staff, default: day after the last history date")
     s.add_argument("--qcom-sales", dest="qcom_sales", help="dark-store daily sales CSV with oos_hours")
     s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+    s.add_argument("--missing-stock-is-zero", dest="missing_stock_is_zero", action="store_true",
+                   help="items with no row in --stock have none left (default: stock unknown, no order)")
     s.add_argument("--stock-level", dest="stock_level", choices=["store", "city"], help="what 'location' in --stock is")
     s.add_argument("--lead-time", dest="lead_time", type=int, help="days from order to stock (default 3)")
     s.add_argument("--fill-rate", dest="fill_rate", type=float, help="target fill rate for reorders (default 0.95)")
@@ -248,6 +251,8 @@ def main(argv: list[str] | None = None) -> None:
         s.add_argument("--json", action="store_true")
         if name == "plan":
             s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+            s.add_argument("--missing-stock-is-zero", dest="missing_stock_is_zero", action="store_true",
+                           help="items with no row in --stock have none left (default: stock unknown, no order)")
         s.set_defaults(fn=fn)
     q = sub.add_parser("qcom", help="quick commerce: lost sales to stockouts, forecast, SKU calls")
     qsub = q.add_subparsers(dest="qcom_cmd", required=True)
