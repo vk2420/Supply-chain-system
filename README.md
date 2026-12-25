@@ -39,7 +39,7 @@ any MCP client.
 |---|---|---|
 | Daily brief | What do I need to act on today, across people and stock? | available (`sca brief`) |
 | Labour: daily plan | How many people do I need tomorrow, in which activity? | available (`sca plan`) |
-| Labour: core team sizing | How many permanent people per department, and whom to cross-train? | [in review](https://github.com/vk2420/Supply-chain-system/pull/1) |
+| Labour: core team sizing | How many permanent people per department, and whom to cross-train? | available (`sca size`) |
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
 | Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | available (`sca qcom`) |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
