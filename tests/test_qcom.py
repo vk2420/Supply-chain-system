@@ -41,10 +41,38 @@ def test_full_days_in_stock_are_left_alone(demo):
 
 def test_forecast_on_recovered_demand_is_less_biased(demo):
     fb = demo[2]["forecast_backtest"]
-    v = fb["views"]["true demand, all listed days"]
+    v = fb["vs_true_demand"]
     assert abs(v["model_on_recovered_demand"]["bias"]) < abs(v["naive_last_7_days"]["bias"])
     assert abs(v["model_on_recovered_demand"]["bias"]) < abs(v["model_on_sales"]["bias"])
     assert fb["level_window_days"] in (7, 14, 28)
+    assert fb["noise_floor_wape"] < fb["scores"]["naive_last_7_days"]["wape"]
+
+
+def test_forecast_backtest_never_sees_the_day_it_forecasts():
+    p, truth = qcom_data.synthetic(stores=6, products=10, days=60, seed=8)
+    a = qcom.forecast_backtest(p, 7)
+    q = qcom_data.synthetic(stores=6, products=10, days=60, seed=8)[0]
+    q.sales[:, -1] = q.sales[:, -1] * 5            # change only the last test day
+    q.in_stock_share[:, -1] = 0.1
+    b = qcom.forecast_backtest(q, 7)
+    assert np.allclose(a["forecast_sales"][:, -1], b["forecast_sales"][:, -1])
+    assert np.allclose(a["forecast_demand"][:, -1], b["forecast_demand"][:, -1])
+
+
+def test_risk_list_is_short_and_beats_chance(demo):
+    p, _, r = demo
+    risk = r["risk_list"]
+    assert 1 <= len(risk) <= int(np.ceil(0.05 * (~np.isnan(p.sales[:, -1])).sum()))
+    assert risk["score"].is_monotonic_decreasing
+    rb = r["risk_backtest"]
+    assert rb["risk_list"]["precision"] > rb["base_rate_ran_out"]
+    assert rb["risk_list"]["lost_units_captured"] > 2 * rb["list_share"]
+
+
+def test_risk_probability_comes_from_history():
+    p, _ = qcom_data.synthetic(stores=6, products=10, days=60, seed=4)
+    prob = qcom.stockout_risk(p).attrs["probability_table"]
+    assert prob.shape == (8, 2) and ((prob > 0) & (prob < 1)).all()
 
 
 def test_availability_rollups_are_consistent(demo):
@@ -58,10 +86,12 @@ def test_availability_rollups_are_consistent(demo):
 
 def test_every_sku_gets_a_call_with_a_reason(demo):
     card = demo[2]["scorecard"]
-    allowed = {"keep", "fix availability", "cut or review", "grow", "check promo dependence", "fix price or cut"}
+    allowed = {"keep", "fix availability", "grow", "check promo dependence", "fix price or cut"}
     assert set(card["call"]) <= allowed
     assert card["because"].str.len().gt(10).all()
     assert len(card) == demo[0].keys["product"].nunique()
+    assert "cut or review" not in set(card["call"])       # removed: on open data most flagged SKUs grew
+    assert card["slowest_20pct"].sum() >= 1
 
 
 def test_negative_margin_is_flagged():

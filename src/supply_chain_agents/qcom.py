@@ -199,62 +199,196 @@ def _wape(f: np.ndarray, t: np.ndarray, m: np.ndarray) -> dict:
             "bias": round(float((a - y).sum() / max(y.sum(), 1e-9)), 4)}
 
 
+def head(p: Panel, t: int) -> Panel:
+    """The panel as it was known at the start of day t (days 0 .. t-1)."""
+    return Panel(p.keys, p.dates[:t], p.sales[:, :t], p.in_stock_share[:, :t], p.oos_selling_hours[:, :t],
+                 p.discount[:, :t], p.holiday[:t], p.activity[:, :t], p.hourly, p.source, p.notes)
+
+
+def _recent_share(p: Panel, days: int = 7) -> np.ndarray:
+    """Expected in-stock share tomorrow: the mean of the last `days` listed days (known in advance)."""
+    listed = ~np.isnan(p.sales[:, -days:])
+    with np.errstate(invalid="ignore"):
+        s = np.nanmean(np.where(listed, p.in_stock_share[:, -days:], np.nan), axis=1)
+    return np.nan_to_num(s, nan=1.0)
+
+
+def _store_wape(f: np.ndarray, y: np.ndarray, m: np.ndarray, store: np.ndarray) -> float:
+    fa = np.bincount(store[m], weights=f[m])
+    ya = np.bincount(store[m], weights=y[m])
+    return round(float(np.abs(fa - ya).sum() / max(ya.sum(), 1e-9)), 4)
+
+
 def forecast_backtest(p: Panel, test_days: int = 7, truth: np.ndarray | None = None,
                       windows: tuple[int, ...] = (7, 14, 28)) -> dict:
-    """Train before the last test_days, forecast them, score. No look-ahead.
+    """One day ahead, every day of the last test_days, with only what was known the day before.
 
-    The level window is picked on a validation week just before the test week.
-    Without hidden truth, a demand forecast cannot be scored against sales on
-    days the shelf ran empty. The main score therefore compares expected sales,
-    which is the demand forecast x the in-stock share seen that day, with actual
-    sales on every listed day. Scoring only fully stocked days is shown too, but
-    it is biased: those are the slow days, because fast days are the ones that
-    run out. The baseline is the mean of the last 7 days of sales.
+    Each test day is forecast from the days before it, so nothing from the day
+    itself is used except its planned discount and holiday flag. The level window
+    is picked on the test_days just before the test block, by the same rule.
+    Three forecasts are scored against sales:
+
+    - naive: the mean of the last 7 days of sales (what a manager would use)
+    - model on sales: the sales forecast
+    - model on recovered demand x the last 7 days' in-stock share: what would sell
+      if availability stays as it has been. Recovered demand without that factor
+      is what to stock for, and is only scored against hidden truth.
+
+    Per-SKU-store daily sales are noisy, so the result also gives the floor: the
+    error left even if each series' own mean over the test days were known.
     """
-    tr, te = split(p, test_days)
-    tr2, va = split(tr, test_days)
-    d_tr2 = recover_demand(tr2)
-    sh_va = np.nan_to_num(va.in_stock_share, nan=1)
-    lv = ~np.isnan(va.sales)
+    T = len(p.dates)
+    store = pd.factorize(p.keys["store"])[0]
+
+    def one_day(t: int, w: int, recovered: bool) -> dict:
+        q = head(p, t)
+        dates, disc, hol = p.dates[t:t + 1], p.discount[:, t:t + 1], p.holiday[t:t + 1]
+        out = {"naive": np.nan_to_num(q.sales[:, -7:]).mean(axis=1),
+               "sales": predict(fit_forecast(q, q.sales, w), dates, disc, hol)[:, 0]}
+        if recovered:
+            dem = predict(fit_forecast(q, recover_demand(q), w), dates, disc, hol)[:, 0]
+            out["demand"] = dem
+            out["expected_sales"] = dem * _recent_share(q)
+        return out
+
+    val_days = range(T - 2 * test_days, T - test_days)
     val = {}
     for w in windows:
-        f = predict(fit_forecast(tr2, d_tr2, w), va.dates, va.discount, va.holiday) * sh_va
-        val[w] = _wape(f, np.nan_to_num(va.sales), lv)["wape"]
+        err = tot = 0.0
+        for t in val_days:
+            f = one_day(t, w, False)["sales"]
+            m = ~np.isnan(p.sales[:, t])
+            y = np.nan_to_num(p.sales[:, t])
+            err += np.abs(f - y)[m].sum()
+            tot += y[m].sum()
+        val[w] = round(float(err / max(tot, 1e-9)), 4)
     best = min(val, key=val.get)
-    d_tr = recover_demand(tr)
-    m_dem = fit_forecast(tr, d_tr, best)
-    m_sales = fit_forecast(tr, tr.sales, best)
-    f_dem = predict(m_dem, te.dates, te.discount, te.holiday)
-    f_sales = predict(m_sales, te.dates, te.discount, te.holiday)
-    naive = np.repeat(np.nanmean(np.nan_to_num(tr.sales[:, -7:]), axis=1, keepdims=True), test_days, axis=1)
-    listed = ~np.isnan(te.sales)
-    sales = np.nan_to_num(te.sales)
-    share = np.nan_to_num(te.in_stock_share, nan=1)
-    full = listed & (te.oos_selling_hours == 0)
-    views = {}
+    test = range(T - test_days, T)
+    keys = ("naive", "sales", "expected_sales", "demand")
+    F = {k: np.zeros((p.n, test_days)) for k in keys}
+    for j, t in enumerate(test):
+        for k, v in one_day(t, best, True).items():
+            F[k][:, j] = v
+    y = np.nan_to_num(p.sales[:, T - test_days:])
+    m = ~np.isnan(p.sales[:, T - test_days:])
+    srow = store[:, None] * test_days + np.arange(test_days)[None, :]     # one cell per store and day
+    labels = {"naive": "naive_last_7_days", "sales": "model_on_sales",
+              "expected_sales": "model_on_recovered_demand_x_recent_in_stock_share"}
+    scores = {lab: {**_wape(F[k], y, m), "per_store_wape": _store_wape(F[k], y, m, srow)} for k, lab in labels.items()}
+    with np.errstate(invalid="ignore"):
+        own = np.nanmean(np.where(m, y, np.nan), axis=1, keepdims=True)
+    floor = _wape(np.repeat(np.nan_to_num(own), test_days, axis=1), y, m)["wape"]
+    out = {"test_window": [str(p.dates[T - test_days].date()), str(p.dates[-1].date())],
+           "validation_window": [str(p.dates[val_days[0]].date()), str(p.dates[val_days[-1]].date())],
+           "protocol": "one day ahead, refitted each day on the days before it",
+           "level_window_days": best, "validation_wape_by_window": val,
+           "series_days": int(m.sum()), "scores": scores, "noise_floor_wape": floor,
+           "forecast_sales": F["sales"], "forecast_demand": F["demand"]}
     if truth is not None:
-        t = truth[:, -test_days:]
-        views["true demand, all listed days"] = {
-            "naive_last_7_days": _wape(naive, t, listed), "model_on_sales": _wape(f_sales, t, listed),
-            "model_on_recovered_demand": _wape(f_dem, t, listed)}
-    views["sales, all listed days (demand forecast x in-stock share)"] = {
-        "naive_last_7_days": _wape(naive, sales, listed), "model_on_sales": _wape(f_sales, sales, listed),
-        "model_on_recovered_demand": _wape(f_dem * share, sales, listed)}
-    views["sales, fully stocked days only (biased toward slow days)"] = {
-        "naive_last_7_days": _wape(naive, sales, full), "model_on_sales": _wape(f_sales, sales, full),
-        "model_on_recovered_demand": _wape(f_dem, sales, full)}
-    return {"test_window": [str(te.dates[0].date()), str(te.dates[-1].date())],
-            "validation_window": [str(va.dates[0].date()), str(va.dates[-1].date())],
-            "level_window_days": best, "validation_wape_by_window": val,
-            "series_days": {"listed": int(listed.sum()), "fully_stocked": int(full.sum())},
-            "views": views, "forecast": f_dem, "model": m_dem,
-            "discount_exponent_by_category": {str(k): round(v, 2) for k, v in m_dem["category_discount_exponent"].items()}}
+        t_ = truth[:, T - test_days:]
+        out["vs_true_demand"] = {"naive_last_7_days": _wape(F["naive"], t_, m),
+                                 "model_on_sales": _wape(F["sales"], t_, m),
+                                 "model_on_recovered_demand": _wape(F["demand"], t_, m)}
+    return out
+
+
+# ------------------------------------------------------------- stockout risk list
+def stockout_risk(p: Panel, demand: np.ndarray | None = None, list_share: float = 0.05,
+                  history_days: int = 28) -> pd.DataFrame:
+    """Store x SKU pairs most likely to lose sales tomorrow, best first, top list_share of listed pairs.
+
+    score = P(runs out tomorrow) x expected units lost if it does, where
+    - P comes from this panel's own history: of the pairs that ran out on k of the
+      last 7 days (and did, or did not, run out yesterday), the share that ran out
+      the next day, counted over the last history_days days (+1 / +2 smoothing);
+    - expected units lost = mean recovered demand of the last 7 days x
+      (1 - mean in-stock share of the last 7 days).
+    A list of everything that ran out recently is no list: on open dark-store data
+    about half of all pairs run out on any given day.
+    """
+    demand = recover_demand(p) if demand is None else demand
+    listed = ~np.isnan(p.sales)
+    out = listed & (np.nan_to_num(p.in_stock_share, nan=1.0) < CLEAN)
+    T = len(p.dates)
+    cnt = np.zeros((8, 2))
+    hit = np.zeros((8, 2))
+    for t in range(max(7, T - history_days), T):
+        m = listed[:, t]
+        k = out[:, t - 7:t].sum(axis=1)[m]
+        yday = out[:, t - 1].astype(int)[m]
+        np.add.at(cnt, (k, yday), 1)
+        np.add.at(hit, (k, yday), out[m, t])
+    prob = (hit + 1) / (cnt + 2)
+    k7 = out[:, -7:].sum(axis=1)
+    yday = out[:, -1].astype(int)
+    d = np.where(listed[:, -7:], np.nan_to_num(demand[:, -7:]), np.nan)
+    with np.errstate(invalid="ignore"):
+        d7 = np.nan_to_num(np.nanmean(d, axis=1))
+    share7 = _recent_share(p)
+    pr = prob[k7, yday]
+    exp_lost = d7 * (1 - share7)
+    df = p.keys.copy()
+    df["p_out_tomorrow"] = pr
+    df["expected_lost_if_out"] = exp_lost
+    df["score"] = pr * exp_lost
+    df["stockout_days_last7"] = k7
+    df["ran_out_yesterday"] = yday.astype(bool)
+    df["mean_daily_demand_last7"] = d7
+    df["in_stock_share_last7"] = share7
+    live = listed[:, -1]
+    k = max(1, int(np.ceil(list_share * live.sum())))
+    df = df[live].sort_values("score", ascending=False).head(k)
+    df.attrs["probability_table"] = prob
+    df.attrs["listed_pairs"] = int(live.sum())
+    return df
+
+
+def risk_backtest(p: Panel, days: int = 7, list_share: float = 0.05) -> dict:
+    """How the risk list did on each of the last `days` days, built from the days before.
+
+    It is compared with the list a manager would draw up at the same length:
+    pairs that ran out yesterday, biggest sellers of the last 7 days first.
+    Outcome: did the pair run out that day, and how many units did it lose
+    (recovered demand - sales, from the full panel).
+    """
+    full_dem = np.nan_to_num(recover_demand(p))
+    T = len(p.dates)
+    res = {"risk_list": [], "manager_rule": []}
+    base = []
+    for t in range(T - days, T):
+        q = head(p, t)
+        m = ~np.isnan(p.sales[:, t])
+        ran = m & (np.nan_to_num(p.in_stock_share[:, t], nan=1.0) < CLEAN)
+        lost = np.where(m, full_dem[:, t] - np.nan_to_num(p.sales[:, t]), 0)
+        base.append(ran[m].mean())
+        ours = stockout_risk(q, list_share=list_share).index.to_numpy()
+        k = len(ours)
+        ql = ~np.isnan(q.sales)
+        yday = ql[:, -1] & (np.nan_to_num(q.in_stock_share[:, -1], nan=1.0) < CLEAN)
+        s7 = np.nan_to_num(q.sales[:, -7:]).mean(axis=1)
+        mgr = np.argsort(-(np.where(ql[:, -1], yday * 1e9 + s7, -np.inf)), kind="stable")[:k]
+        for name, idx in (("risk_list", ours), ("manager_rule", mgr)):
+            res[name].append((ran[idx].mean(), lost[idx].sum() / max(lost.sum(), 1e-9)))
+    out = {"days": days, "list_share": list_share,
+           "base_rate_ran_out": round(float(np.mean(base)), 4),
+           "window": [str(p.dates[T - days].date()), str(p.dates[-1].date())]}
+    for name, v in res.items():
+        a = np.array(v)
+        out[name] = {"precision": round(float(a[:, 0].mean()), 4), "lost_units_captured": round(float(a[:, 1].mean()), 4)}
+    return out
 
 
 # ---------------------------------------------------------------- 4. SKU scorecard
 def sku_scorecard(p: Panel, demand: np.ndarray, avail: dict[str, pd.DataFrame],
                   products: pd.DataFrame | None = None) -> pd.DataFrame:
     """One row per SKU with a call and the reason, in numbers.
+
+    There is no "cut" call. On FreshRetailNet-50K, SKUs flagged by any slow-seller
+    rule we tried (bottom 20% by sales, by recovered demand, over 28 days or all
+    history, in stock or not) mostly grew the next month: 63 to 100% of them,
+    against 49 to 55% of all SKUs (scripts/qcom_cut_rules.py). A few months of history cannot tell a SKU
+    that is dying from one that is having a slow month. The slowest 20% are
+    marked (slowest_20pct) so a founder can look, without being told to delist.
 
     products (optional): product, price, unit_cost, commission_rate -> margin.
     """
@@ -302,9 +436,6 @@ def sku_scorecard(p: Panel, demand: np.ndarray, avail: dict[str, pd.DataFrame],
         elif r["abc"] in ("A", "B") and r["lost_share"] >= 0.08:
             calls.append("fix availability")
             why.append(f"class {r['abc']}, {r['lost_share']:.0%} of demand lost to stockouts, in stock {r['in_stock_rate']:.0%} of selling hours")
-        elif r["abc"] == "C" and slow[r.name] and (not np.isfinite(r["trend"]) or r["trend"] < 1.0):
-            calls.append("cut or review")
-            why.append(f"class C, {r['velocity_per_store_day']:.2f} units per store-day (bottom 20%), trend {r['trend']:.2f}")
         elif r["abc"] == "A" and r["in_stock_rate"] >= 0.95 and r["trend"] >= 1.1:
             calls.append("grow")
             why.append(f"class A, demand up {r['trend'] - 1:.0%} on the earlier half, in stock {r['in_stock_rate']:.0%}")
@@ -313,9 +444,12 @@ def sku_scorecard(p: Panel, demand: np.ndarray, avail: dict[str, pd.DataFrame],
             why.append(f"{r['promo_share']:.0%} of units sold on discount")
         else:
             calls.append("keep")
-            why.append(f"class {r['abc']}{r['xyz']}, in stock {r['in_stock_rate']:.0%}, lost {r['lost_share']:.0%}")
+            note = (f"; among the slowest 20% ({r['velocity_per_store_day']:.2f} units per store-day), "
+                    "not a cut signal" if slow[r.name] else "")
+            why.append(f"class {r['abc']}{r['xyz']}, in stock {r['in_stock_rate']:.0%}, lost {r['lost_share']:.0%}{note}")
     g["call"], g["because"] = calls, why
-    cols = ["category", "abc", "xyz", "call", "because", "stores", "velocity_per_store_day", "demand", "sales",
+    g["slowest_20pct"] = slow.to_numpy()
+    cols = ["category", "abc", "xyz", "call", "because", "slowest_20pct", "stores", "velocity_per_store_day", "demand", "sales",
             "lost_units", "lost_share", "in_stock_rate", "trend", "promo_share", "cv_daily"]
     cols += [c for c in ("margin_per_unit", "margin_per_store_day") if c in g]
     return g.reset_index()[["product"] + cols].sort_values("demand", ascending=False)
@@ -328,8 +462,10 @@ def analyse(p: Panel, test_days: int = 7, truth: np.ndarray | None = None,
     demand = recover_demand(p)
     av = availability(p, demand)
     card = sku_scorecard(p, demand, av, products)
-    fb = forecast_backtest(p, test_days, truth) if len(p.dates) > test_days + 21 else None
+    fb = forecast_backtest(p, test_days, truth) if len(p.dates) > 2 * test_days + 21 else None
+    rb = risk_backtest(p, test_days) if len(p.dates) > test_days + 14 else None
     out = {"panel": p, "demand": demand, "availability": av, "scorecard": card, "forecast_backtest": fb,
+           "risk_list": stockout_risk(p, demand), "risk_backtest": rb,
            "masking_test": masking_test(p) if p.extras.get("clean_hours") else None}
     if truth is not None:
         hit = (np.nan_to_num(p.in_stock_share, nan=1) < CLEAN) & ~np.isnan(p.sales)
@@ -345,7 +481,8 @@ def analyse(p: Panel, test_days: int = 7, truth: np.ndarray | None = None,
         "formulas": {
             "lost_demand": "(1 - in_stock_share) x full-day demand; full-day demand = w x sales / in_stock_share + (1 - w) x usual weekday level, w = min(1, in_stock_share / 0.5)",
             "in_stock_rate": "1 - out-of-stock selling hours / (16 x days listed)",
-            "forecast": "level (last 28 days, deseasonalised) x weekday factor x discount^exponent x holiday factor, pooled by category",
+            "forecast": "level (last 7, 14 or 28 days, deseasonalised, window picked on a validation week) x weekday factor x discount^exponent x holiday factor, pooled by category",
+            "stockout_risk": "P(runs out tomorrow | stockout days in last 7, ran out yesterday) from the site's own last 28 days x mean demand last 7 days x (1 - in-stock share last 7 days); top 5% of listed store x SKU pairs",
             "abc": "share of demand value 80/15/5", "xyz": "CV of daily demand 0.5/1.0"},
         "notes": p.notes}
     return out
@@ -389,17 +526,35 @@ def report_markdown(r: dict, title: str = "Quick commerce analysis") -> str:
                   f"Lost units: estimated {t['estimated_lost_units']:,.0f}, true {t['true_lost_units']:,.0f}.", ""]
     fb = r.get("forecast_backtest")
     if fb:
-        lines += ["## Forecast backtest", "",
-                  f"Test week {fb['test_window'][0]} to {fb['test_window'][1]}, never seen in training. "
-                  f"The level window ({fb['level_window_days']} days) was picked on the week before "
-                  f"({fb['validation_window'][0]} to {fb['validation_window'][1]}).", ""]
-        for view, sc in fb["views"].items():
-            lines += [f"Scored against {view}:", "", "| forecast | WAPE | bias |", "|---|---:|---:|"]
-            for k, lab in (("naive_last_7_days", "mean of last 7 days of sales"),
-                           ("model_on_sales", "model fitted on sales"),
+        sc = fb["scores"]
+        lines += ["## Forecast backtest, one day ahead", "",
+                  f"Each day from {fb['test_window'][0]} to {fb['test_window'][1]} was forecast from the days before it "
+                  f"only. The level window ({fb['level_window_days']} days) was picked on the week before.", "",
+                  "| forecast | per SKU and store | bias | per store, all SKUs |", "|---|---:|---:|---:|"]
+        for k, lab in (("naive_last_7_days", "mean of last 7 days of sales"),
+                       ("model_on_sales", "model fitted on sales"),
+                       ("model_on_recovered_demand_x_recent_in_stock_share", "recovered demand x last 7 days' in-stock share")):
+            lines.append(f"| {lab} | {sc[k]['wape']:.1%} | {sc[k]['bias']:+.1%} | {sc[k]['per_store_wape']:.1%} |")
+        lines += ["", f"Floor: even knowing each series' own mean over the test days, the daily error per SKU and store "
+                  f"would be {fb['noise_floor_wape']:.1%}. Daily sales of one SKU in one store are mostly noise; plan "
+                  "stock on several days' demand and staff on store totals.", ""]
+        if fb.get("vs_true_demand"):
+            v = fb["vs_true_demand"]
+            lines += ["Against the hidden true demand:", "", "| forecast | WAPE | bias |", "|---|---:|---:|"]
+            for k, lab in (("naive_last_7_days", "mean of last 7 days of sales"), ("model_on_sales", "model fitted on sales"),
                            ("model_on_recovered_demand", "model fitted on recovered demand")):
-                lines.append(f"| {lab} | {sc[k]['wape']:.1%} | {sc[k]['bias']:+.1%} |")
+                lines.append(f"| {lab} | {v[k]['wape']:.1%} | {v[k]['bias']:+.1%} |")
             lines.append("")
+    rb = r.get("risk_backtest")
+    if rb:
+        a, mg = rb["risk_list"], rb["manager_rule"]
+        lines += ["## Stockout risk list", "",
+                  f"Each day the list holds the {rb['list_share']:.0%} of store x SKU pairs most likely to lose sales the "
+                  f"next day. Over {rb['window'][0]} to {rb['window'][1]}, each list built from the days before:", "",
+                  "| list (same length) | ran out next day | share of next day's lost units |", "|---|---:|---:|",
+                  f"| risk list | {a['precision']:.0%} | {a['lost_units_captured']:.0%} |",
+                  f"| manager rule: ran out yesterday, biggest sellers first | {mg['precision']:.0%} | {mg['lost_units_captured']:.0%} |",
+                  f"| any pair at random | {rb['base_rate_ran_out']:.0%} | {rb['list_share']:.0%} |", ""]
     counts = card["call"].value_counts()
     lines += ["## SKU calls", "", ", ".join(f"{k}: {v}" for k, v in counts.items()), "",
               _md(card[["product", "abc", "xyz", "call", "because"]], 15), "",

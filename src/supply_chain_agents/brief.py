@@ -2,7 +2,7 @@
 
     1. People   tomorrow's headcount per activity      (labour pack)
     2. Reorders what to order today and why            (inventory pack, on recovered demand)
-    3. Risks    dark-store SKUs that keep running out  (quick commerce pack)
+    3. Risks    dark-store SKUs most likely to run out tomorrow (quick commerce pack)
 
 It chains the packs in a fixed order and only shows what needs a decision,
 the way a good shift handover does. Every line says which numbers produced
@@ -11,7 +11,8 @@ it, so a supervisor can disagree with a reason rather than with a black box.
 Sources, from the workspace or from arguments:
 
 - labour:   volumes.csv, task_log.csv, roster.csv (from `sca import` or `sca generate`)
-- risks:    a quick commerce daily sales CSV with oos_hours (see docs/quick-commerce.md)
+- risks:    a quick commerce daily sales CSV with oos_hours; the list is the 5% of
+            store x SKU pairs most likely to lose sales tomorrow (see docs/quick-commerce.md)
 - reorders: a stock CSV (item, location, on_hand, on_order). Demand comes from the
             quick commerce file with stockout hours added back, so a SKU that sold
             little because it was empty is not under-ordered again.
@@ -82,46 +83,50 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
 
 
 # ------------------------------------------------------- 2. risks (dark stores)
-def risks(panel: qcom_data.Panel, top: int = 10, recent_days: int = 7) -> tuple[dict, np.ndarray]:
-    """Store x SKU pairs that ran out most in the last week, with a refill suggestion."""
+def risks(panel: qcom_data.Panel, top: int = 10, recent_days: int = 7,
+          list_share: float = 0.05) -> tuple[dict, np.ndarray]:
+    """Store x SKU pairs most likely to lose sales tomorrow, with a refill suggestion.
+
+    The list is the top list_share of listed pairs by P(runs out tomorrow) x units
+    lost if it does (qcom.stockout_risk). It used to hold every pair that ran out
+    twice in a week, which on open dark-store data was 81% of everything.
+    """
     demand = qcom.recover_demand(panel)
     sales = np.nan_to_num(panel.sales)
     listed = ~np.isnan(panel.sales)
     d = np.nan_to_num(demand)
     r = slice(-recent_days, None)
     lost7 = np.where(listed[:, r], d[:, r] - sales[:, r], 0).sum(1)
-    so7 = (listed[:, r] & (np.nan_to_num(panel.in_stock_share[:, r], nan=1) < qcom.CLEAN)).sum(1)
-    oos_h = np.where(listed[:, r], panel.oos_selling_hours[:, r], 0).sum(1)
     last28 = slice(-28, None)
     ran_out = listed[:, last28] & (np.nan_to_num(panel.in_stock_share[:, last28], nan=1) < qcom.CLEAN)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         # On a day the shelf emptied, units sold = what was put on it: the refill actually used.
         refill = np.nanmedian(np.where(ran_out, sales[:, last28], np.nan), axis=1)
-    need_p90 = np.nanquantile(np.where(listed[:, last28], d[:, last28], np.nan), 0.9, axis=1)
-    df = panel.keys.copy()
-    df["stockout_days_last7"] = so7
-    df["lost_units_last7"] = lost7.round(1)
-    df["oos_selling_hours_last7"] = oos_h
-    df["refill_seen_28d"] = np.round(refill, 1)
-    df["p90_daily_demand_28d"] = np.round(need_p90, 1)
-    df = df[(so7 >= 2) & (lost7 > 0) & (df["p90_daily_demand_28d"] > df["refill_seen_28d"])]
-    df = df.sort_values("lost_units_last7", ascending=False)
+        need_p90 = np.nanquantile(np.where(listed[:, last28], d[:, last28], np.nan), 0.9, axis=1)
+    risk = qcom.stockout_risk(panel, demand, list_share=list_share)
     total_lost = float(lost7.sum())
     rows = []
-    for x in df.head(top).itertuples():
+    for i, x in zip(risk.index[:top], risk.head(top).itertuples()):
+        why = (f"ran out on {x.stockout_days_last7} of the last 7 days"
+               f"{', including yesterday' if x.ran_out_yesterday else ''}; pairs like that ran out the next day "
+               f"{x.p_out_tomorrow:.0%} of the time here; if it does, about {x.expected_lost_if_out:.1f} units are lost "
+               f"({x.mean_daily_demand_last7:.1f} a day, {1 - x.in_stock_share_last7:.0%} of it in empty hours)")
+        do = "check the shelf and the next delivery"
+        if np.isfinite(refill[i]) and np.isfinite(need_p90[i]) and need_p90[i] > refill[i]:
+            why += f"; on days it ran out it sold about {refill[i]:.0f} (the refill it gets), demand reaches {np.ceil(need_p90[i]):.0f} on 1 day in 10"
+            do = f"raise the daily refill from about {refill[i]:.0f} to {np.ceil(need_p90[i]):.0f} units"
         rows.append({"store": x.store, "city": x.city, "product": x.product,
-                     "lost_units_last7": x.lost_units_last7,
-                     "because": (f"out of stock on {x.stockout_days_last7} of the last {recent_days} days "
-                                 f"({x.oos_selling_hours_last7:.0f} selling hours), about {x.lost_units_last7:.0f} units lost; "
-                                 f"on days it ran out it sold about {x.refill_seen_28d:.0f} (the refill it gets), "
-                                 f"while demand reaches {np.ceil(x.p90_daily_demand_28d):.0f} on 1 day in 10"),
-                     "do": f"raise the daily refill from about {x.refill_seen_28d:.0f} to {np.ceil(x.p90_daily_demand_28d):.0f} units"})
-    out = {"source": panel.source, "series_at_risk": int(len(df)), "series": int(panel.n),
+                     "p_out_tomorrow": round(float(x.p_out_tomorrow), 3),
+                     "expected_lost_tomorrow": round(float(x.score), 1),
+                     "lost_units_last7": round(float(lost7[i]), 1), "because": why, "do": do})
+    out = {"source": panel.source, "series_at_risk": int(len(risk)), "series": int(panel.n),
+           "list_share": list_share, "expected_lost_tomorrow": round(float(risk["score"].sum()), 1),
            "lost_units_last7": round(total_lost, 1),
            "lost_share_last7": round(total_lost / max(float(np.where(listed[:, r], d[:, r], 0).sum()), 1e-9), 4),
            "rows": rows,
-           "method": "lost = recovered demand - sales; recovered demand adds back demand from out-of-stock hours (qcom.recover_demand)"}
+           "method": ("rank = P(runs out tomorrow | stockout days in last 7, ran out yesterday, from this site's last 28 days) "
+                      "x recovered demand x (1 - in-stock share), last 7 days (qcom.stockout_risk)")}
     return out, demand
 
 
@@ -222,8 +227,9 @@ def markdown(b: dict) -> str:
                     f"the {r['lead_time_days']}-day lead time.")
     if "risks" in b:
         k = b["risks"]
-        head.append(f"**Stockout risks:** {k['series_at_risk']} store-SKUs ran out on 2+ of the last 7 days; "
-                    f"{k['lost_units_last7']:,.0f} units ({k['lost_share_last7']:.0%} of demand) lost this week.")
+        head.append(f"**Stockout risks:** {k['series_at_risk']} store-SKUs most likely to lose sales tomorrow "
+                    f"(top {k['list_share']:.0%}); {k['lost_units_last7']:,.0f} units ({k['lost_share_last7']:.0%} of demand) "
+                    "lost this week.")
     L += [f"- {h}" for h in head] + [""]
     if b.get("warnings"):
         L += ["**Check before you act:**", ""] + [f"- {w}" for w in b["warnings"]] + [""]
@@ -240,9 +246,11 @@ def markdown(b: dict) -> str:
         L += ["", f"All lines: {r['file']}", ""]
     if "risks" in b:
         k = b["risks"]
-        L += [f"## 3. Stockout risks (top {len(k['rows'])})", "", "| store | SKU | lost last 7 days | because | do |",
-              "|---|---|---:|---|---|"]
-        L += [f"| {x['store']} | {x['product']} | {x['lost_units_last7']:,.0f} | {x['because']} | {x['do']} |" for x in k["rows"]]
+        L += [f"## 3. Stockout risks (top {len(k['rows'])} of {k['series_at_risk']})", "",
+              "| store | SKU | chance it runs out tomorrow | lost last 7 days | because | do |",
+              "|---|---|---:|---:|---|---|"]
+        L += [f"| {x['store']} | {x['product']} | {x['p_out_tomorrow']:.0%} | {x['lost_units_last7']:,.0f} | {x['because']} | {x['do']} |"
+              for x in k["rows"]]
         L += [""]
     for sec, why in b["skipped"].items():
         L.append(f"- skipped {sec}: {why}")

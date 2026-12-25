@@ -48,6 +48,8 @@ def run(panel: qcom_data.Panel, truth: np.ndarray | None = None, products_file: 
     (home / "qcom_report.md").write_text(md)
     files = [str(home / "qcom_report.md"),
              str(workspace.save(r["scorecard"], "qcom_sku_scorecard.csv"))]
+    risk = r["risk_list"].drop(columns=["score"]).round(4)
+    files.append(str(workspace.save(risk, "qcom_stockout_risk.csv")))
     for by in ("store", "city"):
         files.append(str(workspace.save(r["availability"][by], f"qcom_availability_by_{by}.csv")))
     summary = _summary(r)
@@ -66,8 +68,11 @@ def _summary(r: dict) -> dict:
            "masking_test": r.get("masking_test"), "truth_check": r.get("truth_check"),
            "receipts": r["receipts"]}
     if fb:
-        out["forecast_backtest"] = {k: fb[k] for k in ("test_window", "validation_window", "level_window_days",
-                                                       "series_days", "views")}
+        out["forecast_backtest"] = {k: fb[k] for k in ("test_window", "validation_window", "protocol",
+                                                       "level_window_days", "series_days", "scores",
+                                                       "noise_floor_wape", "vs_true_demand") if k in fb}
+    if r.get("risk_backtest"):
+        out["risk_backtest"] = r["risk_backtest"]
     return out
 
 
