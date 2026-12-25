@@ -70,7 +70,7 @@ def _summary(r: dict) -> dict:
     if fb:
         out["forecast_backtest"] = {k: fb[k] for k in ("test_window", "validation_window", "protocol",
                                                        "level_window_days", "series_days", "scores",
-                                                       "noise_floor_wape", "vs_true_demand") if k in fb}
+                                                       "vs_true_demand") if k in fb}
     if r.get("risk_backtest"):
         out["risk_backtest"] = r["risk_backtest"]
     return out

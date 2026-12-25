@@ -234,8 +234,9 @@ def forecast_backtest(p: Panel, test_days: int = 7, truth: np.ndarray | None = N
       if availability stays as it has been. Recovered demand without that factor
       is what to stock for, and is only scored against hidden truth.
 
-    Per-SKU-store daily sales are noisy, so the result also gives the floor: the
-    error left even if each series' own mean over the test days were known.
+    This is a test of our own model against a simple rule, not a ceiling: a
+    stronger model (boosted trees on the same known-in-advance inputs) has done
+    better per SKU and store in an independent check.
     """
     T = len(p.dates)
     store = pd.factorize(p.keys["store"])[0]
@@ -275,14 +276,11 @@ def forecast_backtest(p: Panel, test_days: int = 7, truth: np.ndarray | None = N
     labels = {"naive": "naive_last_7_days", "sales": "model_on_sales",
               "expected_sales": "model_on_recovered_demand_x_recent_in_stock_share"}
     scores = {lab: {**_wape(F[k], y, m), "per_store_wape": _store_wape(F[k], y, m, srow)} for k, lab in labels.items()}
-    with np.errstate(invalid="ignore"):
-        own = np.nanmean(np.where(m, y, np.nan), axis=1, keepdims=True)
-    floor = _wape(np.repeat(np.nan_to_num(own), test_days, axis=1), y, m)["wape"]
     out = {"test_window": [str(p.dates[T - test_days].date()), str(p.dates[-1].date())],
            "validation_window": [str(p.dates[val_days[0]].date()), str(p.dates[val_days[-1]].date())],
            "protocol": "one day ahead, refitted each day on the days before it",
            "level_window_days": best, "validation_wape_by_window": val,
-           "series_days": int(m.sum()), "scores": scores, "noise_floor_wape": floor,
+           "series_days": int(m.sum()), "scores": scores,
            "forecast_sales": F["sales"], "forecast_demand": F["demand"]}
     if truth is not None:
         t_ = truth[:, T - test_days:]
@@ -535,9 +533,8 @@ def report_markdown(r: dict, title: str = "Quick commerce analysis") -> str:
                        ("model_on_sales", "model fitted on sales"),
                        ("model_on_recovered_demand_x_recent_in_stock_share", "recovered demand x last 7 days' in-stock share")):
             lines.append(f"| {lab} | {sc[k]['wape']:.1%} | {sc[k]['bias']:+.1%} | {sc[k]['per_store_wape']:.1%} |")
-        lines += ["", f"Floor: even knowing each series' own mean over the test days, the daily error per SKU and store "
-                  f"would be {fb['noise_floor_wape']:.1%}. Daily sales of one SKU in one store are mostly noise; plan "
-                  "stock on several days' demand and staff on store totals.", ""]
+        lines += ["", "Per store the error is far smaller than per SKU and store. Plan stock on several days' "
+                  "demand and staff on store totals, not on one SKU's next day.", ""]
         if fb.get("vs_true_demand"):
             v = fb["vs_true_demand"]
             lines += ["Against the hidden true demand:", "", "| forecast | WAPE | bias |", "|---|---:|---:|"]

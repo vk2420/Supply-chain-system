@@ -249,7 +249,7 @@ results.
 |---|---|---|
 | 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
 | next day's sales per store, all SKUs, one day ahead | 13.4% WAPE (last 7 days' mean) | 8.6% WAPE |
-| next day's sales per SKU and store | 34.6% WAPE | 32.3% WAPE; the noise floor is 30.0%, so plan stock on several days |
+| next day's sales per SKU and store | 34.6% WAPE | 32.3% WAPE (boosted trees reached 30.5% in an independent check); per store 8.6% vs 13.4%, so plan on store totals |
 | stockout risk list, 5% of pairs: ran out next day / share of lost units caught | 69% / 20% (ran out yesterday, biggest sellers first) | 73% / 20% |
 
 ## Cost to serve (experimental)

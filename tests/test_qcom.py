@@ -45,7 +45,7 @@ def test_forecast_on_recovered_demand_is_less_biased(demo):
     assert abs(v["model_on_recovered_demand"]["bias"]) < abs(v["naive_last_7_days"]["bias"])
     assert abs(v["model_on_recovered_demand"]["bias"]) < abs(v["model_on_sales"]["bias"])
     assert fb["level_window_days"] in (7, 14, 28)
-    assert fb["noise_floor_wape"] < fb["scores"]["naive_last_7_days"]["wape"]
+    assert "noise_floor_wape" not in fb
 
 
 def test_forecast_backtest_never_sees_the_day_it_forecasts():

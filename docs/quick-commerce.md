@@ -10,7 +10,7 @@ own sales history:
 3. **Which store x SKU pairs will lose sales tomorrow?** A short list, the 5% most
    likely, best first, with a refill suggestion.
 4. **How much will each store sell tomorrow?** One day ahead, backtested day by day
-   on a week it never saw, with the noise floor that no forecast can beat.
+   on a week it never saw, against a simple manager's rule.
 5. **Which SKUs need attention?** Each SKU gets a call (keep, fix availability,
    grow, check promo dependence, fix price) with the numbers behind it. There is
    no cut call: see [why](#why-there-is-no-cut-call).
@@ -158,13 +158,17 @@ flag were known, but its stock level was not:
 | recovered demand × last 7 days' in-stock share | 32.7% | +1.9% | 8.9% |
 
 Per store the model cuts the error by a third. Per SKU and store it gains only
-2 points, and that cannot be fixed with more modelling. Suppose each series'
-own average over the test week were known in advance. A forecast of that
-average every day would still miss by **30.0%**, because one SKU's daily sales
-in one store are mostly chance. We tried exponential smoothing, other windows
-and pooling across stores, and none got below 32%. So plan stock on several
-days of demand and staff on store totals, never on one SKU's next day. Use
-recovered demand to decide how much to stock, not to forecast sales.
+2 points, and there is room to do better: an independent check with a standard
+boosted-trees model, on the same inputs known in advance and trained only on
+days before the test week, reached 30.5%. Our simple model is not the best
+possible. Whatever the model, one SKU's next day in one store stays far noisier
+than a store total, so plan stock on several days of demand and staff on store
+totals. Use recovered demand to decide how much to stock, not to forecast sales.
+
+An earlier draft of this page named a 30.0% "noise floor" (each series' own
+average over the test week). That average used each test day in its own
+forecast, so it was not a floor; leaving the day out gives 35.0%. The claim is
+withdrawn.
 
 An earlier version of this page claimed 32.8% against 36.1%. That forecast had
 been given the test day's actual stock level, which nobody knows in advance,
