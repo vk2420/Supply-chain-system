@@ -114,7 +114,7 @@ def validate(df: pd.DataFrame, schema: Schema) -> tuple[pd.DataFrame, Validation
             n = int(empty.sum())
             rep.dropped[f"{f.name} empty or not a valid {f.kind}"] = n
             bad |= empty
-        elif unparsable.any():
+        elif f.kind != "text" and unparsable.any():  # a blank text cell is just empty
             rep.warnings.append(f"{int(unparsable.sum())} values in {f.name} could not be read as {f.kind}")
         if f.min_value is not None:
             low = conv.notna() & (conv < f.min_value)
