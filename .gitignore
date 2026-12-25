@@ -11,3 +11,4 @@ build/
 *.csv
 !examples/*.csv
 *.parquet
+.blocked-terms
