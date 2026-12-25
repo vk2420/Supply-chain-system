@@ -46,4 +46,5 @@ Install it next to this package (`uv tool install git+https://github.com/vk2420/
 and its tools appear in `sca-mcp`. Built-in packs are listed in
 `packs.BUILTIN`; the warehouse labour pack is `labour_pack.py`, the inventory
 replenishment pack is `inventory_pack.py`, the quick commerce pack is
-`qcom_pack.py` (engines in `qcom.py`, loaders in `qcom_data.py`).
+`qcom_pack.py` (engines in `qcom.py`, loaders in `qcom_data.py`), and cost to
+serve is `cost_pack.py` (questions in `cost_setup.py`, costing in `cost_engine.py`).

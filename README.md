@@ -9,13 +9,14 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.6). Three packs: warehouse labour (runs end to end on a
+> Status: early (v0.7). Four packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, backtests against the shifts
 > you ran, sizes the permanent team per department and deploys it across
 > departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
 > EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
-> data), and quick commerce (lost sales to stockouts, forecast, SKU calls,
-> tested on FreshRetailNet-50K). No company data is included in this repository.
+> data), quick commerce (lost sales to stockouts, forecast, SKU calls,
+> tested on FreshRetailNet-50K), and cost to serve (what each order costs,
+> tested on a synthetic company only). No company data is included in this repository.
 
 ## Why
 
@@ -42,6 +43,7 @@ any MCP client.
 | Labour: core team sizing | How many permanent people per department, and whom to cross-train? | available (`sca size`) |
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
 | Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | available (`sca qcom`) |
+| Cost to serve | What does each order really cost, and which ones lose money? | available (`sca cost`), tested on synthetic data only |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
 
 **Try it in 60 seconds:** run the two commands under [Install](#install-one-time).
@@ -236,6 +238,23 @@ results.
 | 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
 | forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
 
+## Cost to serve
+
+What an order costs across warehouse work, stock and delivery, to the
+customer's door, to stores, or a mix that varies by product:
+
+```bash
+sca cost demo                          # fictional company with known true costs
+sca cost setup                         # it asks how your business works, one question at a time
+sca cost run orders.csv products.csv   # then costs every order your way
+```
+
+Two-person delivery and assembly at home are included. If you do not know a
+rate, the cost is listed as missing instead of guessed. On the fictional
+company, the average error on a door order is 15%, against 52% for one flat cost
+per order. It has not been tested on real data yet. Method and limits:
+[docs/cost-to-serve.md](docs/cost-to-serve.md).
+
 ## Use it from Claude (MCP)
 
 Add this to your Claude Desktop config (`claude_desktop_config.json`), or the
@@ -295,6 +314,12 @@ Then ask things like:
 | `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
 | `check_answer` | all packs | finds numbers, dates and ids in a draft answer that no tool returned, or that belong to another item |
 | `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
+| `cost_setup_next` | Cost to serve | the next setup question to ask, with its allowed answers |
+| `cost_setup_answer` | Cost to serve | checks and saves the user's answer |
+| `cost_setup_review` | Cost to serve | the saved answers, and what is unknown or unanswered |
+| `cost_to_serve` | Cost to serve | cost per order, product, area and store; orders that lose money |
+| `cost_demo` | Cost to serve | the pack on a fictional company, graded against hidden true costs |
+| `cost_templates` | Cost to serve | example order and product files and a column mapping |
 
 ## How it works
 
@@ -339,7 +364,8 @@ your MCP client sends tool output to its own model.
 ## Domain packs
 
 The MCP server loads tools from **packs**. Warehouse labour is the first one,
-inventory replenishment the second, quick commerce the third.
+inventory replenishment the second, quick commerce the third, cost to serve the
+fourth.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -361,6 +387,11 @@ sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-pe
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
 sca qcom demo             quick commerce on a fictional snack brand
 sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
+sca cost demo             cost to serve on a fictional company with known true costs
+sca cost setup [--answer QUESTION=VALUE ...] [--reset]
+sca cost template [--out DIR]
+sca cost run ORDERS.csv PRODUCTS.csv [--mapping m.json] [--use-example-rates] [--labour-standards]
+                          [--transport-bill X] [--warehouse-bill Y]
 sca mcp                   start the MCP server (stdio)
 ```
 
@@ -385,6 +416,8 @@ pytest
 - [x] Permanent team sizing, cross-training and rest days; cross-department daily plan
 - [ ] Safety-margin setting tuned from the backtest
 - [x] Check a draft answer against the tool results (`check_answer`)
+- [x] Cost to serve per order, set up by questions
+- [ ] Cost to serve: real-data test, what-if comparisons, then route planning
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

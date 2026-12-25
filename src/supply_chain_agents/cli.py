@@ -1,4 +1,4 @@
-"""Command line: brief, demo, generate, template, import, backtest, margin, size, plan, standards, inventory, qcom, mcp."""
+"""Command line: brief, demo, generate, template, import, backtest, margin, size, plan, standards, inventory, qcom, cost, mcp."""
 
 from __future__ import annotations
 
@@ -174,6 +174,54 @@ def cmd_qcom(args) -> None:
         print("Files:", *out["files"], sep="\n  ")
 
 
+def cmd_cost(args) -> None:
+    from . import cost_pack
+    from .cost_setup import SetupProfile
+
+    if args.cost_cmd == "setup":
+        return _cost_setup(args, SetupProfile)
+    if args.cost_cmd == "template":
+        print("Wrote:", *cost_pack.write_templates(args.out), sep="\n  ")
+        return
+    if args.cost_cmd == "demo":
+        out = cost_pack.run_demo(args.days, args.seed)
+    else:
+        out = cost_pack.run(args.orders, args.products, args.mapping, args.use_example_rates, args.labour_standards,
+                            args.transport_bill, args.warehouse_bill)
+    if args.json:
+        print(json.dumps(out["summary"], indent=2, default=float))
+    else:
+        print(out["report_markdown"])
+        print("Files:", *out["files"], sep="\n  ")
+
+
+def _cost_setup(args, SetupProfile) -> None:
+    p = SetupProfile() if args.reset else SetupProfile.load()
+    if args.reset:
+        p.save()
+    for pair in args.answer:
+        key, eq, value = pair.partition("=")
+        if not eq:
+            raise ValueError(f"write answers as question=value, not '{pair}'")
+        p.answer(key.strip(), value)
+        p.save()
+    while sys.stdin.isatty() and not args.answer and (q := p.next_question()):
+        print(f"\n{q.text}" + (f"\n  {q.help}" if q.help else ""))
+        for key, label in q.options.items():
+            print(f"  {key:<20} {label}")
+        try:
+            p.answer(q.id, input("> "))
+            p.save()  # saved after each answer, so you can stop and come back
+        except ValueError as e:
+            print(e)
+        except EOFError:
+            break
+    for q in p.active():
+        print(f"{q.id:<26} {p.answers.get(q.id, '(not answered)')}")
+    left = p.unanswered()
+    print(f"\n{len(left)} still to answer." if left else "\nSetup is complete. Next: sca cost run ORDERS.csv PRODUCTS.csv")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="sca", description="Multi-agent warehouse labour planner")
     p.add_argument("--version", action="version", version=__version__)
@@ -293,6 +341,33 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--test-days", dest="test_days", type=int, default=7)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_qcom)
+
+    c = sub.add_parser("cost", help="cost to serve: what each order really costs, and which orders lose money")
+    csub = c.add_subparsers(dest="cost_cmd", required=True)
+    s = csub.add_parser("demo", help="run on a fictional company with known true costs")
+    s.add_argument("--days", type=int, default=30)
+    s.add_argument("--seed", type=int, default=5)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_cost)
+    s = csub.add_parser("setup", help="answer the setup questions (saved after each one)")
+    s.add_argument("--answer", nargs="*", default=[], metavar="QUESTION=VALUE", help="answer without being asked")
+    s.add_argument("--reset", action="store_true", help="start again")
+    s.set_defaults(fn=cmd_cost)
+    s = csub.add_parser("template", help="write example order and product files and a column mapping")
+    s.add_argument("--out", default=".")
+    s.set_defaults(fn=cmd_cost)
+    s = csub.add_parser("run", help="cost your own orders with the saved setup")
+    s.add_argument("orders", help="CSV with order_id, date, product, units (+ destination, route_id, area, revenue, ...)")
+    s.add_argument("products", help="CSV with product (+ unit_cost, units_per_pallet, days_in_stock, ...)")
+    s.add_argument("--mapping", help="cost_mapping.json naming the columns in your files")
+    s.add_argument("--use-example-rates", dest="use_example_rates", action="store_true",
+                   help="fill unknown rates with labelled example rates")
+    s.add_argument("--labour-standards", dest="labour_standards", action="store_true",
+                   help="warehouse minutes from the labour pack, by department and sku_class")
+    s.add_argument("--transport-bill", dest="transport_bill", type=float, help="what you really paid, to compare")
+    s.add_argument("--warehouse-bill", dest="warehouse_bill", type=float, help="wages and rent really paid, to compare")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_cost)
     sub.add_parser("mcp", help="start the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)

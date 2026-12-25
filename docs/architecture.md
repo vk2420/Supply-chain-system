@@ -99,6 +99,7 @@ overtime, flex and shortfall, over the workload.
 | `packs.py`, `labour_pack.py` | pack discovery and the warehouse labour tools |
 | `replenishment.py` | inventory formulas: EOQ, normal loss, fill-rate safety factor, Croston-SBA, demand classes, ABC-XYZ, empirical levels |
 | `inventory_data.py`, `inventory_sim.py`, `inventory_pack.py` | sales import (generic and Kaggle formats), daily replay with train-then-test tuning, replenishment tools |
+| `cost_setup.py`, `cost_engine.py`, `cost_demo.py`, `cost_pack.py` | cost to serve: setup questions and checks, costing and report, fictional company with true costs, tools |
 | `answer_check.py` | ledger of tool results; checks a draft answer against it |
 | `mcp_server.py` | MCP tools over the agents |
 | `cli.py` | `sca` command |
