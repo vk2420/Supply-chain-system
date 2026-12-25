@@ -166,7 +166,9 @@ The import report says exactly what was kept, what was dropped and why
 
 **Closed days, promotions and holidays.** Weekdays the site never works are planned as
 closed without being told. Everything else goes in a small `calendar.csv` (`date`, `closed`,
-`event`), passed with `sca import ... --calendar calendar.csv`. The planner learns what each
+`event`), passed with `sca import ... --calendar calendar.csv`. `sca calendar --country IN` fills in the
+public holidays, `--period year_end=12-29:01-03` adds a period that returns every year, and `sca calendar`
+on its own lists quiet days nobody has named yet. The planner learns what each
 named event did to volume in the past and applies it to the next one. A day far outside
 the usual for its weekday, such as a tenfold typing error, is reported and left out of the
 forecast until the calendar confirms it. Results on real data are in
@@ -182,8 +184,8 @@ which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 | | over-staffed (person-days) | short-staffed (person-days) | days short |
 |---|---:|---:|---:|
 | shifts the site ran | 323.8 | 78.4 | 14 |
-| plan straight to the forecast | 153.0 | 104.5 | 14 |
-| plan with the default safety margin (cover 80% of days) | 414.6 | 20.0 | 5 |
+| plan straight to the forecast | 131.0 | 122.5 | 15 |
+| plan with the default safety margin (cover 80% of days) | 395.1 | 17.5 | 4 |
 
 A forecast is a middle guess, so planning exactly to it leaves the floor short
 on roughly every other day. The **safety margin** lifts each activity's hours
@@ -399,6 +401,7 @@ sca generate --days 180   generate synthetic data only
 sca template [--out DIR]  write an example export, mapping and shifts template
 sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R.csv] [--volumes V.csv]
 sca backtest [--days 28]  compare the plan with the shifts you ran
+sca calendar [--country IN] [--period year_end=12-29:01-03] [--month-start]
 sca size [--growth 5] [--flex-max 15] [--overtime-max 0.15] [--shift-cost 120]
                           permanent team per department, cross-training, rest days
 sca plan [--date D] [--absent W001 W002] [--json]

@@ -103,7 +103,8 @@ Pass it with `sca import ... --actual-shifts shifts.csv`.
 
 Pass it with `sca import ... --calendar calendar.csv`, or put it in the workspace. `closed = no`
 opens a weekday the planner would treat as closed. Any row with an event, or with `closed = no`, also
-confirms an unusual volume on that date as real. See [forecast.md](forecast.md).
+confirms an unusual volume on that date as real. `sca calendar --country IN --period year_end=12-29:01-03
+--month-start` writes the rows for you and never overwrites yours. See [forecast.md](forecast.md).
 
 ## 3. Working files
 

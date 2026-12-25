@@ -404,8 +404,7 @@ def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
     m.Minimize(1_000_000 * sum(short.values()) + w_fx * sum(fx.values()) + w_ot * sum(ot.values())
                + 300 * moved + 100 * sum(x.values()) + 20 * off_primary)
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit_s
-    solver.parameters.num_workers = 4
+    planner.repeatable(solver, time_limit_s)
     status = solver.Solve(m)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         raise RuntimeError("Solver found no deployment")

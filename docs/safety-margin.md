@@ -6,8 +6,8 @@ The planner turns a volume forecast into standard hours and then into people.
 A forecast is a middle guess: on about half the days the work that arrives is
 bigger than forecast. Plan exactly to it and the floor runs short on those
 days. On the demo site, planning straight to the forecast cut over-staffing
-from 295 to 88 person-days in 28 days, but left the floor short on 15 days,
-more than the 12 days the site was short with its own habits.
+from 324 to 131 person-days in 28 days, but left the floor short on 15 days,
+more than the 14 days the site was short with its own habits.
 
 ## The method (safety stock, for people)
 
@@ -48,30 +48,38 @@ Demo site, 28 days (2026-04-07 to 2026-05-04):
 
 | target coverage | over-staffed (person-days) | short-staffed (person-days) | days short | activity-days covered |
 |---|---:|---:|---:|---:|
-| none | 153.0 | 104.5 | 14 | 59.3% |
-| 0.5 | 169.7 | 92.1 | 13 | 61.4% |
-| 0.7 | 306.9 | 45.3 | 11 | 78.6% |
-| 0.75 | 356.3 | 28.8 | 5 | 85.7% |
-| **0.8 (default)** | **414.6** | **20.0** | **5** | **90.0%** |
-| 0.85 | 465.8 | 14.0 | 2 | 92.9% |
-| 0.9 | 562.8 | 6.0 | 2 | 95.0% |
-| 0.95 | 642.7 | 6.0 | 2 | 95.7% |
+| none | 131.0 | 122.5 | 15 | 55.7% |
+| 0.5 | 185.5 | 81.8 | 11 | 65.7% |
+| 0.7 | 300.1 | 37.4 | 9 | 81.4% |
+| 0.75 | 347.6 | 28.1 | 5 | 85.7% |
+| **0.8 (default)** | **395.1** | **17.5** | **4** | **89.3%** |
+| 0.85 | 475.9 | 12.1 | 3 | 94.3% |
+| 0.9 | 566.9 | 6.1 | 2 | 94.3% |
+| 0.95 | 635.7 | 3.1 | 1 | 96.4% |
 | shifts the site ran | 323.8 | 78.4 | 14 | 69.3% |
 
 The demo departments swing independently from day to day (a container lands
 in Bulky, a promotion runs in Home Goods), so a site-level forecast misses by
 more and every step of margin costs real surplus. At 0.7 the plan beats the
-shifts the site ran on all three numbers (307 vs 324 surplus person-days, 45
-vs 78 short, 11 vs 14 short days). The default 0.8 cuts short person-days to a
-quarter and short days from 14 to 5, but pays about 28% more surplus than the
+shifts the site ran on all three numbers (300 vs 324 surplus person-days, 37
+vs 78 short, 9 vs 14 short days). The default 0.8 cuts short person-days to
+under a quarter and short days from 14 to 4, but pays about 22% more surplus than the
 site did. That is why the margin works best with the core team plan
 (`sca size`): swings between departments are better met by moving
 cross-trained people than by adding a margin everywhere.
 
 Each step up costs more surplus for less shortage, and the price rises fast:
-going from 0.85 to 0.9 buys 8 fewer short person-days for 97 more surplus
+going from 0.85 to 0.9 buys 6 fewer short person-days for 91 more surplus
 ones. That curve is the honest answer to "how safe do you want to be?", and it
 is a business decision, not a modelling one.
+
+## Too much surplus? Fix the forecast first
+
+The margin is as big as the forecast's own misses, so spare people are mostly a forecast problem. On the
+Product Demand order lines the default margin left 27% spare work. Naming the site's holidays brought that
+to 16% with nearly the same share of days covered. Changing the margin rule itself (a longer memory,
+leaving out small days, weighting by volume) only moved along the same trade-off: less surplus, more short
+days. So the rule stayed as it was. See [forecast.md](forecast.md).
 
 ## Why margins per activity cost more than they need to
 

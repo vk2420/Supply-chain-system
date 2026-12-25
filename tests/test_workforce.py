@@ -59,7 +59,7 @@ def test_deploy_keeps_people_in_trained_departments(demo):
 def test_deploy_uses_overtime_and_flex_when_team_is_small(demo):
     d, std, _ = demo
     fc = forecast.forecast(d["volumes"], d["volumes"]["date"].max())
-    absent = d["roster"]["worker_id"].head(40).tolist()
+    absent = d["roster"]["worker_id"].head(60).tolist()
     out = workforce.deploy_day(fc, std, d["roster"], absent=absent, time_limit_s=4)
     s = out["summary"]
     assert s["overtime_hours"].sum() + s["flex_hours"].sum() > 0

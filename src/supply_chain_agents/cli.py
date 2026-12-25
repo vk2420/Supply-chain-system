@@ -1,4 +1,4 @@
-"""Command line: brief, demo, generate, template, import, backtest, margin, size, plan, standards, inventory, qcom, cost, mcp."""
+"""Command line: brief, demo, generate, template, import, calendar, backtest, margin, size, plan, standards, inventory, qcom, cost, mcp."""
 
 from __future__ import annotations
 
@@ -59,6 +59,24 @@ def cmd_import(args) -> None:
     if not res.data["ok"]:
         sys.exit(2)
     print(f"Files are in {workspace.home()}. Next: `sca backtest` (if you passed --actual-shifts) or `sca plan`.")
+
+
+def cmd_calendar(args) -> None:
+    from . import calendars
+    r = calendars.run(args.country, args.period, args.month_start, args.by_name)
+    if args.json:
+        print(json.dumps(r, indent=2, default=str))
+        return
+    if r["rows_added"]:
+        print(f"{r['rows_added']} dates added to {r['file']}. Rows you wrote yourself were kept.")
+    for x in r["learned"]:
+        print(f"  {x['event']}: {x['flow']} x{x['times_ordinary_day']:.2f} of an ordinary day, from {x['past_days']} past day(s)")
+    left = r["quiet_days_without_a_name"]
+    print(f"Quiet days in the last year with no name: {len(left)} (before: {r['quiet_days_without_a_name_before']}).")
+    for d in left[:20]:
+        print(f"  {d['date']}  {d['share_of_usual']:.0%} of the usual")
+    if left:
+        print("If they come back every year, name them: sca calendar --country IN --period year_end=12-29:01-03")
 
 
 def cmd_backtest(args) -> None:
@@ -262,6 +280,16 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--actual-shifts", dest="actual_shifts", help="headcount you ran per day and activity")
     s.add_argument("--calendar", help="closed days, promotions and holidays: date, closed, event")
     s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("calendar", help="name public holidays and yearly quiet periods, and list quiet days with no name")
+    s.add_argument("--country", help="two-letter code, e.g. IN, JP, US: adds its public holidays")
+    s.add_argument("--period", action="append", default=[], metavar="NAME=MM-DD:MM-DD",
+                   help="a period that returns every year, e.g. year_end=12-29:01-03; repeat for more")
+    s.add_argument("--month-start", dest="month_start", action="store_true", help="name the first working day of each month")
+    s.add_argument("--by-name", dest="by_name", action="store_true",
+                   help="keep each holiday's own name, for sites where some are busy and some quiet (needs years of history)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_calendar)
 
     s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")
     s.add_argument("--days", type=int, default=28)

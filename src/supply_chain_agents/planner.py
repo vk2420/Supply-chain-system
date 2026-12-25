@@ -56,6 +56,19 @@ def workload(fc: pd.DataFrame, standards: pd.DataFrame, flows: dict[str, str] | 
                                        "hours", "standard_source"])
 
 
+def repeatable(solver: cp_model.CpSolver, limit: float) -> None:
+    """Same data, same plan. Stop on work done, not on the clock, and let the workers take turns.
+
+    A clock limit makes the answer depend on how busy the computer is. The clock below is only a
+    last resort for a machine far slower than usual.
+    """
+    solver.parameters.num_workers = 4
+    solver.parameters.interleave_search = True
+    solver.parameters.random_seed = 1
+    solver.parameters.max_deterministic_time = limit
+    solver.parameters.max_time_in_seconds = 15 * limit
+
+
 def assign(
     demand_hours: dict[str, float],
     roster: pd.DataFrame,
@@ -86,8 +99,7 @@ def assign(
     off_primary = sum(v for (wid, a), v in x.items() if primary[wid] != a)
     model.Minimize(10_000 * sum(shortfall.values()) + 100 * used + off_primary)
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit_s
-    solver.parameters.num_workers = 4
+    repeatable(solver, time_limit_s)
     status = solver.Solve(model)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         raise RuntimeError("Solver found no plan")

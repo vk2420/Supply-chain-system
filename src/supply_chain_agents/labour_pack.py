@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import backtest, importer, margin, synthetic, workforce, workspace
+from . import backtest, calendars, importer, margin, synthetic, workforce, workspace
 from .agents import (BacktestAgent, Coordinator, DataAgent, ExceptionsAgent, FloorAgent,
                      ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent, WorkforceAgent)
 from .packs import Pack
@@ -16,7 +16,7 @@ INSTRUCTIONS = (
     "the daily plan then deploys that fixed team across departments before using overtime or "
     "flex people. During a shift use check_floor_pace; for absences or volume surprises use "
     "replan_exception. Ask about closed days, promotions and holidays: the forecast only knows the ones in "
-    "calendar.csv (date, closed, event), plus weekdays the site never works. Plans carry a safety margin (target share of days covered, default 80%); "
+    "calendar.csv (date, closed, event), plus weekdays the site never works. build_calendar adds a country's public holidays. Plans carry a safety margin (target share of days covered, default 80%); "
     "show safety_margin_tradeoff before changing it with set_safety_margin, and let the user pick the row."
 )
 
@@ -44,6 +44,14 @@ def import_history(task_file: str, mapping_file: str | None = None, volumes_file
     calendar_file: optional CSV of closed days, promotions and holidays (date, closed, event)."""
     return ImportAgent().run(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file,
                              calendar_file).to_dict()
+
+
+def build_calendar(country: str | None = None, yearly_periods: list[str] | None = None,
+                   month_start: bool = False, keep_holiday_names: bool = False) -> dict:
+    """Name a country's public holidays (two-letter code) and yearly periods ("year_end=12-29:01-03") in calendar.csv,
+    and list quiet days that still have no name. Ask the user which country and periods apply; do not guess.
+    With no arguments it changes nothing and only lists the quiet days."""
+    return calendars.run(country, yearly_periods, month_start, keep_holiday_names)
 
 
 def check_data() -> dict:
@@ -129,7 +137,7 @@ def pack() -> Pack:
         name="warehouse-labour",
         description="Labour standards, volume forecast, core team sizing, cross-department day plan, floor pace and backtest for warehouses",
         instructions=INSTRUCTIONS,
-        tools=[generate_demo_warehouse, write_import_templates, import_history, check_data,
+        tools=[generate_demo_warehouse, write_import_templates, import_history, build_calendar, check_data,
                estimate_standards, forecast_volume, plan_day, check_floor_pace, replan_exception,
                backtest_plan, safety_margin_tradeoff, set_safety_margin, size_core_team, run_daily_cycle],
     )
