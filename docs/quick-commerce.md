@@ -125,6 +125,19 @@ the demand forecast × the in-stock share seen that day.
 | model fitted on sales | 33.7% | −1.8% |
 | **model fitted on recovered demand** | **32.8%** | +2.9% |
 
+This table flatters the pack: the in-stock share of the test day is not known in advance, and
+the baseline was not given it. Forecasting one day ahead with only what was known the day
+before (stock share = the last 7 days' average):
+
+| forecast, one day ahead | per SKU and store | per store, all SKUs |
+|---|---:|---:|
+| mean of last 7 days of sales | 34.6% | 13.4% |
+| model fitted on sales | 32.3% | 8.6% |
+| model fitted on recovered demand | 32.7% | 8.9% |
+
+So the gain is small per SKU and useful per store, and recovering lost demand does not improve
+the sales forecast itself. Its use is in deciding how much to stock.
+
 A warning about a tempting shortcut. Scoring only the 206,562 fully stocked
 days makes the recovered-demand forecast look worst (34.0%, bias +16%). Those
 days are selected for being slow, because fast days run out. A planner judged

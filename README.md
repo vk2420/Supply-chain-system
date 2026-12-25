@@ -162,6 +162,14 @@ The import report says exactly what was kept, what was dropped and why
 10x off the median), and warns about thin data. Details in
 [docs/data-format.md](docs/data-format.md).
 
+**Closed days, promotions and holidays.** Weekdays the site never works are planned as
+closed without being told. Everything else goes in a small `calendar.csv` (`date`, `closed`,
+`event`), passed with `sca import ... --calendar calendar.csv`. The planner learns what each
+named event did to volume in the past and applies it to the next one. A day far outside
+the usual for its weekday, such as a tenfold typing error, is reported and left out of the
+forecast until the calendar confirms it. Results on real data are in
+[docs/forecast.md](docs/forecast.md).
+
 ### Backtest
 
 For each past day, the planner only sees history before that day. It compares
@@ -205,14 +213,17 @@ picks the cheapest policy per segment. The test year is never seen.
 Tested on two public Kaggle datasets (files not included; see
 [docs/replenishment.md](docs/replenishment.md) for links and all formulas):
 
-| dataset | rule of thumb | this planner (target 95%) |
-|---|---|---|
-| 500 store-item series, daily retail, tested on 2017 | 100% fill, 13.3 days of stock | 95.0% fill, 4.7 days of stock |
-| 2,849 product-warehouse series, lumpy B2B orders, tested on 2016 | 87.9% fill, 16.2 days | 96.7% fill, 30.9 days, 34% lower total cost |
+| dataset, target 95% | days-of-cover rule, tuned the same way | this planner | total cost |
+|---|---|---|---:|
+| 500 store-item series, daily retail, tested on 2017 | 95.1% fill, 6.9 days of stock | 95.0% fill, 4.7 days | −2% |
+| 2,849 product-warehouse series, lumpy B2B orders, tested on 2016 | 96.3% fill, 35.9 days | 96.7% fill, 30.9 days | −13% |
+
+The comparison is a simple rule given the same help: its cover days and order size are
+also tuned on the training year. Against an untuned 7 to 21 day rule the gap looks much
+bigger, but that says more about the rule than about this planner.
 
 On the retail data it hits whatever target it is given on the unseen year:
-95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%, with 57 to
-64% less stock than the rule of thumb.
+95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%.
 
 ## Quick commerce
 
@@ -234,7 +245,8 @@ results.
 | check | sales taken as demand | this pack |
 |---|---|---|
 | 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
-| forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
+| next day's sales per SKU and store, 350,000 series-days | 34.6% WAPE (last 7 days' mean) | 32.7% WAPE |
+| next day's sales per store, all SKUs | 13.4% WAPE | 8.9% WAPE |
 
 ## Use it from Claude (MCP)
 

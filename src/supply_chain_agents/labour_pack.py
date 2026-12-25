@@ -15,7 +15,8 @@ INSTRUCTIONS = (
     "people to keep, who to cross-train and rest days (monthly or quarterly) use size_core_team; "
     "the daily plan then deploys that fixed team across departments before using overtime or "
     "flex people. During a shift use check_floor_pace; for absences or volume surprises use "
-    "replan_exception. Plans carry a safety margin (target share of days covered, default 80%); "
+    "replan_exception. Ask about closed days, promotions and holidays: the forecast only knows the ones in "
+    "calendar.csv (date, closed, event), plus weekdays the site never works. Plans carry a safety margin (target share of days covered, default 80%); "
     "show safety_margin_tradeoff before changing it with set_safety_margin, and let the user pick the row."
 )
 
@@ -37,9 +38,12 @@ def write_import_templates(folder: str | None = None) -> dict:
 
 
 def import_history(task_file: str, mapping_file: str | None = None, volumes_file: str | None = None,
-                   roster_file: str | None = None, actual_shifts_file: str | None = None) -> dict:
-    """Import a task-level history export (one row per task) and build task log, volumes, roster."""
-    return ImportAgent().run(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file).to_dict()
+                   roster_file: str | None = None, actual_shifts_file: str | None = None,
+                   calendar_file: str | None = None) -> dict:
+    """Import a task-level history export (one row per task) and build task log, volumes, roster.
+    calendar_file: optional CSV of closed days, promotions and holidays (date, closed, event)."""
+    return ImportAgent().run(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file,
+                             calendar_file).to_dict()
 
 
 def check_data() -> dict:

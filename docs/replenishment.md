@@ -116,18 +116,29 @@ sca inventory backtest train.csv
 
 Does it hit the target it was given, on a year it never saw?
 
-| target | achieved in 2017 | avg stock (days) | vs rule of thumb (13.3 days) |
-|---:|---:|---:|---:|
-| 95.0% | 95.0% | 4.7 | −64% |
-| 98.0% | 98.1% | 5.2 | −61% |
-| 99.0% | 99.1% | 5.5 | −59% |
-| 99.5% | 99.6% | 5.8 | −57% |
+| target | achieved in 2017 | avg stock (days) |
+|---:|---:|---:|
+| 95.0% | 95.0% | 4.7 |
+| 98.0% | 98.1% | 5.2 |
+| 99.0% | 99.1% | 5.5 |
+| 99.5% | 99.6% | 5.8 |
+
+The rule of thumb above is untuned, so its 13.3 days is not a fair yardstick. A days-of-cover
+rule whose cover days and order size are tuned on the same training year is:
+
+| target | tuned days-of-cover rule | auto | total cost |
+|---:|---|---|---:|
+| 95.0% | 95.1% fill, 6.9 days | 95.0% fill, 4.7 days | −2% |
+| 99.5% | 99.5% fill, 8.2 days | 99.6% fill, 5.8 days | −11% |
+
+Note that at 95% both cost more than the untuned rule (auto by 84%), because these costs make
+a lost sale expensive. Pick the target from your costs, not from the default.
 
 Continuous-review formulas alone fall about 1.3 points short (the reorder point
 tends to be crossed when demand is running hot); tuning on the previous year
 closes that gap. With these costs a lost sale (3) is worth far more than a
 day of holding, so the cost-optimal target here is above 99%, and at 99.5%
-the planner costs 27% less than the rule of thumb in total.
+the planner costs 27% less than the untuned rule of thumb in total.
 
 ### 2. Warehouse orders (intermittent and lumpy)
 
@@ -141,11 +152,15 @@ Nov 2015, tested on 2016.
 sca inventory backtest "Historical Product Demand.csv" --start 2012-01-01 --end 2016-12-31
 ```
 
-| policy | fill rate | stockout days | avg stock (days) | total cost vs rule of thumb |
+| policy | fill rate | stockout days | avg stock (days) | total cost vs untuned rule of thumb |
 |---|---:|---:|---:|---:|
-| rule of thumb (cover) | 87.9% | 2.4% | 16.2 | — |
+| rule of thumb (cover), untuned | 87.9% | 2.4% | 16.2 | — |
+| days-of-cover rule, tuned on 2015 | 96.3% | 0.9% | 35.9 | −25% |
 | min-max, formulas only | 95.0% | 0.8% | 22.9 | −35% |
 | **auto (tuned on 2015)** | **96.7%** | 0.2% | 30.9 | −34% |
+
+The fair comparison is with the tuned rule: auto costs **13% less** at about the same fill
+rate. Most of the 34% comes from tuning at all, not from the choice of policy.
 
 By ABC class, the rule of thumb serves A items 90.7%, B 81.1% and C only 67.1%;
 auto serves 96.8%, 97.1% and 94.9%. The share of SKUs that individually reach

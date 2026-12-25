@@ -5,6 +5,8 @@ What stops a wrong number reaching a supervisor, and what does not.
 | risk | what happens | enforced by |
 |---|---|---|
 | Too few people for the work | the plan reports the shortfall in hours instead of squeezing the headcount | code, tested |
+| A day of volume more than 5x, or under a tenth of, the usual for that weekday | it is named in the warnings and left out of the forecast until `calendar.csv` confirms it | code, tested; smaller errors pass, and a site with very uneven orders gets false alarms |
+| Weekday the site never works | nobody is planned, and the plan says why | code, tested; one-off closures need `calendar.csv` |
 | Unreadable or unmapped task export | the import is refused and earlier data is kept | code, tested |
 | Stock missing, blank, negative or listed twice | no order for that item; it is named in the warnings | code, tested |
 | Absent worker id that matches nobody | warning; nobody is taken off the plan | code, tested |

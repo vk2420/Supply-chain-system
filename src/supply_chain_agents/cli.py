@@ -52,7 +52,7 @@ def cmd_template(args) -> None:
 
 
 def cmd_import(args) -> None:
-    res = ImportAgent().run(args.tasks, args.mapping, args.volumes, args.roster, args.actual_shifts)
+    res = ImportAgent().run(args.tasks, args.mapping, args.volumes, args.roster, args.actual_shifts, args.calendar)
     print(res.data["report_markdown"])
     print()
     print(res.summary)
@@ -203,6 +203,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--volumes", help="optional daily volumes CSV; otherwise derived from tasks")
     s.add_argument("--roster", help="optional roster CSV; otherwise derived from tasks")
     s.add_argument("--actual-shifts", dest="actual_shifts", help="headcount you ran per day and activity")
+    s.add_argument("--calendar", help="closed days, promotions and holidays: date, closed, event")
     s.set_defaults(fn=cmd_import)
 
     s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")

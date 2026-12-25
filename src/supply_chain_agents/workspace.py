@@ -39,6 +39,12 @@ def save(df: pd.DataFrame, name: str) -> Path:
     return p
 
 
+def calendar() -> pd.DataFrame | None:
+    """Closed days, promotions and holidays (date, closed, event), if calendar.csv is there."""
+    p = path("calendar.csv")
+    return pd.read_csv(p, dtype=str) if p.exists() else None
+
+
 DEFAULT_FLOWS = {"receiving": "inbound", "putaway": "inbound",
                  "picking": "outbound", "packing": "outbound", "loading": "outbound"}
 
