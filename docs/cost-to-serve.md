@@ -122,10 +122,17 @@ productive share learned from the month before.
 | warehouse wages explained, average (worst month off by) | 84% (22 points) | 100% (7 points) |
 | losing orders reported as earning | 1,052 of 5,670 (19%) | 132 of 5,670 (2%) |
 
-Read the last row with care. Now 1,439 of the 5,670 losing orders are in the
-"too close to call" group, which holds 11% of all orders. 4,099 are called
-losing outright, and 98% of the orders called losing really are. Without that
-group, the engine would find 91% of the losing orders, against 81% before.
+**The last row is partly a new label, not better detection.** Orders near zero
+are now called "too close to call" instead of earning or losing. An independent
+run on ten more seeds (21 to 30) shows both views:
+
+| losing orders, seeds 21 to 30 | found | of those called losing, really losing | missed |
+|---|---:|---:|---:|
+| without the label | 89% | 87% | 11% |
+| with the label | 70% called losing, 28% too close to call | 97% | 2% |
+| one flat cost, without the label | 78% | 57% | 22% |
+
+So the fair figure for how many losing orders the engine misses is 11%.
 
 Without `distance_km` and `visits` in the order file, far drops on mixed routes
 stay at 84% and the error is 14.5%, so those two columns are what fixes it.
@@ -142,9 +149,13 @@ orders of May to August 2018:
 | courier card by weight and distance | 27.7% | 86.5% |
 | one flat price (all the engine had before) | 50.4% | 92.8% |
 
-Error is the total absolute miss divided by the total charged. The card came out
-too low in total because prices rose in 2018 and it was not learned again during
-the four months. On earlier months, a larger model that also knew the size,
+Error is the total absolute miss divided by the total charged. The card explained
+only 87% of the money because prices rose in 2018 and it was not learned again
+during the four months. **Learn the card again every month.**
+
+An independent run, with the card learned on orders before April 2018 and scored
+on the orders after, gave 27.3% for this card, 31.8% for a table by weight and
+route, and 50.4% for one flat price. On earlier months, a larger model that also knew the size,
 price and states of each parcel still missed by about 23%, so weight and distance
 get most of what this data can give.
 
@@ -161,8 +172,8 @@ Olist records what the customer was charged, not what delivery cost the seller.
 - **Far drops on mixed routes are still about 7% undercharged.** Distance from
   the warehouse is not the road driven. Closing the rest needs the real route.
 - **The wage result depends on a steady business.** The share comes from the
-  month before, and a month with unusual waiting will be off (up to 7 points in
-  the demo).
+  month before, and a month with unusual waiting will be off (up to 10 points in
+  the demo, on seeds 21 to 30).
 - **100% of the vehicle bill is explained by construction**, because counted
   vehicles are shared out in full. It proves nothing is lost or counted twice.
   It does not prove that each order got the right share.
