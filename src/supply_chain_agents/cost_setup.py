@@ -78,6 +78,10 @@ QUESTIONS: list[Question] = [
     Q("door_delivery", "4. Delivery", "Who delivers to the customer's door?", "choice",
       {"own_van": "Own or hired vans, paid per day", "courier": "A courier charging per parcel",
        "app_fee": "The selling app, for a fee"}, when=_door),
+    Q("courier_pricing", "4. Delivery", "How does the courier charge?", "choice",
+      {"card": "By weight and distance", "flat": "One price for every parcel"},
+      "By weight and distance needs a price card: type one, or learn it from past charges with `sca cost courier`.",
+      when=lambda a: _door(a) and a.get("door_delivery") == "courier"),
     Q("store_delivery", "4. Delivery", "Who delivers to stores?", "choice",
       {"truck": "A truck paid per trip or per day, own or hired", "per_pallet": "A transporter charging per pallet"},
       when=_store),
@@ -89,7 +93,11 @@ QUESTIONS: list[Question] = [
     Q("currency", "7. Rates", "Which currency are your costs in?", "text", example="money units",
       help="Used as a label only. Give every rate in this one currency."),
     Q("wage_per_hour", "7. Rates", "What does one warehouse hour cost you, all in?", example=12.0,
-      help="Pay plus benefits, housing, insurance and paid breaks.", when=_own_warehouse),
+      help="Pay plus benefits, housing and insurance. Paid breaks belong in the next answer.", when=_own_warehouse),
+    Q("productive_share", "7. Rates", "What share of paid warehouse time is real work on orders?", "share",
+      example=0.85, above_minimum=True, help="Hours worked on orders divided by hours paid, from last month. Breaks, waiting and "
+      "cleaning are the rest. Passing last month's wages to `sca cost run --wages-bill` works it out.",
+      when=_own_warehouse),
     Q("door_minutes_per_unit", "7. Rates", "How many warehouse minutes does one unit take for a door order?",
       example=4.0, help="Receiving to loading. A door_minutes column in the product file overrides it.",
       when=lambda a: _own_warehouse(a) and _door(a)),
@@ -110,12 +118,14 @@ QUESTIONS: list[Question] = [
     Q("drops_per_van", "7. Rates", "How many drops does a van make in a day?", example=40.0, above_minimum=True,
       help="Count every stop, failed ones too. Only used when the order file has no route_id column.",
       when=lambda a: _door(a) and a.get("door_delivery") == "own_van"),
-    Q("minutes_per_drop", "7. Rates", "How many van minutes does a normal drop take, driving included?", example=15.0,
-      above_minimum=True, help="Van hours divided by drops. Lets a drop with assembly carry more of the van than a "
-      "quick one. If unknown, every drop on a route counts the same.",
-      when=lambda a: _door(a) and a.get("door_delivery") == "own_van" and a.get("home_services") in ("assembly", "both")),
+    Q("van_hours", "7. Rates", "How many hours is a van out in a day?", example=9.0, above_minimum=True,
+      help="With the next answer, lets far drops and long stops carry more of the van. If unknown, every drop on a "
+      "route counts the same.", when=lambda a: _door(a) and a.get("door_delivery") == "own_van"),
+    Q("stop_minutes", "7. Rates", "How many minutes does a van stand still at a normal drop?", example=5.0,
+      help="Parking to leaving, without driving and without assembly.",
+      when=lambda a: _door(a) and a.get("door_delivery") == "own_van"),
     Q("courier_per_parcel", "7. Rates", "What does the courier charge per order?", example=6.0,
-      when=lambda a: _door(a) and a.get("door_delivery") == "courier"),
+      when=lambda a: _door(a) and a.get("door_delivery") == "courier" and a.get("courier_pricing") == "flat"),
     Q("app_fee_per_order", "7. Rates", "What fixed fee does the app charge per order?", example=2.0,
       help="Answer 0 if there is none.", when=lambda a: _door(a) and a.get("door_delivery") == "app_fee"),
     Q("app_fee_share", "7. Rates", "What share of the sale does the app keep?", "share", example=0.2,
@@ -187,8 +197,8 @@ def _parse(q: Question, value: Any) -> Any:
 
 
 # answers that pick the calculation: there is no result without them
-STRUCTURAL = {"business", "destinations", "mix_source", "door_delivery", "store_delivery", "home_services",
-              "warehouse_paid", "goal"}
+STRUCTURAL = {"business", "destinations", "mix_source", "door_delivery", "courier_pricing", "store_delivery",
+              "home_services", "warehouse_paid", "goal"}
 
 
 @dataclass

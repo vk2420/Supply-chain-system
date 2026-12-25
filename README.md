@@ -262,11 +262,14 @@ sca cost run orders.csv products.csv   # then costs every order your way
 ```
 
 Two-person delivery and assembly at home are included. If you do not know a
-rate, the cost is listed as missing instead of guessed. On the fictional
-company, the average error on a door order is 15%, against 52% for one flat cost
-per order. On real parcel freight charges (Olist) it was about 50% per order,
-worse than a price table by weight and route (32%). Do not act on a single
-order's cost. Method, tests and limits:
+rate, the cost is listed as missing instead of guessed. If your courier charges
+by weight and distance, `sca cost courier charges.csv` learns the price card
+from past charges and tests it on the newest ones.
+
+On real parcel charges it had not seen (Olist, 26,069 orders), the error was
+28% per order, against 50% for one flat price. Van sharing, losing orders and
+wages are tested on made-up data only. Do not act on a single order's cost.
+Method, tests and limits:
 [docs/cost-to-serve.md](docs/cost-to-serve.md).
 
 ## Use it from Claude (MCP)
@@ -332,6 +335,7 @@ Then ask things like:
 | `cost_setup_answer` | Cost to serve | checks and saves the user's answer |
 | `cost_setup_review` | Cost to serve | the saved answers, and what is unknown or unanswered |
 | `cost_to_serve` | Cost to serve | cost per order, product, area and store; orders that lose money |
+| `cost_courier_card` | Cost to serve | learns the courier's prices by weight and distance from past charges |
 | `cost_demo` | Cost to serve | the pack on a fictional company, graded against hidden true costs |
 | `cost_templates` | Cost to serve | example order and product files and a column mapping |
 
@@ -404,8 +408,9 @@ sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
 sca cost demo             cost to serve on a fictional company with known true costs
 sca cost setup [--answer QUESTION=VALUE ...] [--reset]
 sca cost template [--out DIR]
+sca cost courier CHARGES.csv
 sca cost run ORDERS.csv PRODUCTS.csv [--mapping m.json] [--use-example-rates] [--labour-standards]
-                          [--transport-bill X] [--warehouse-bill Y]
+                          [--transport-bill X] [--warehouse-bill Y] [--wages-bill Z]
 sca mcp                   start the MCP server (stdio)
 ```
 
@@ -431,7 +436,8 @@ pytest
 - [ ] Safety-margin setting tuned from the backtest
 - [x] Check a draft answer against the tool results (`check_answer`)
 - [x] Cost to serve per order, set up by questions
-- [ ] Cost to serve: courier prices by weight and distance, a test on real delivery costs, what-if comparisons, then route planning
+- [x] Cost to serve: courier prices by weight and distance
+- [ ] Cost to serve: a test on real van and warehouse costs, what-if comparisons, then route planning
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

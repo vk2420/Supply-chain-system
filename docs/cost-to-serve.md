@@ -1,8 +1,8 @@
 # Cost to serve (experimental)
 
-**Do not act on a single order's cost.** The method is not proven on real
-delivery costs, and on real parcel charges it was about 50% off per order. See
-the two tests below.
+**Do not act on a single order's cost.** On real parcel charges the error is 28%
+per order. Van sharing, losing orders and warehouse wages have only been tested
+on made-up data. See the two tests below.
 
 What does each order really cost, and which orders lose money? Businesses
 differ in how they work, so the pack asks first and calculates second.
@@ -11,11 +11,12 @@ differ in how they work, so the pack asks first and calculates second.
 sca cost demo                              # fictional company, no data needed
 sca cost setup                             # answer the questions, saved after each one
 sca cost template --out my-site            # example files and a column mapping
+sca cost courier charges.csv               # only if a courier charges by weight and distance
 sca cost run orders.csv products.csv       # cost your own orders
 ```
 
 From Claude (MCP): `cost_setup_next`, `cost_setup_answer`, `cost_setup_review`,
-`cost_to_serve`, `cost_demo`, `cost_templates`.
+`cost_courier_card`, `cost_to_serve`, `cost_demo`, `cost_templates`.
 
 ## The setup questions
 
@@ -37,7 +38,7 @@ example rates and names each one.
 
 | step | calculation |
 |---|---|
-| warehouse work | minutes per unit × units × wage, plus minutes per door order; or the operator's fees |
+| warehouse work | (minutes per unit × units + minutes per door order) × wage ÷ productive share; or the operator's fees |
 | packaging | cost per door order |
 | storage | pallet space × days in stock × rent per pallet-day |
 | money tied up | unit cost × units × yearly holding rate × days ÷ 365 |
@@ -51,8 +52,40 @@ With a `route_id` column, vehicles are counted from the file and every one is
 shared out in full. Repeat trips are then already among the vehicles paid for,
 so they are not added again. Without it, typed averages are used.
 
-Drops on a route count the same, unless products are assembled at home: then a
-drop counts as a normal drop plus its assembly time.
+A van's day is shared by minutes. Each drop carries its own standing time and
+assembly time, twice if the van had to come back (`visits` column). The rest of
+the day is driving: half is shared by `distance_km` and half equally, because
+the way out and back grows with distance and the hops between drops do not. The
+half was chosen on demo seeds that are not in the test below. If distances are
+missing the driving is shared equally, and if `van_hours` or `stop_minutes` is
+unknown every drop counts the same. The report says which one was used.
+
+### Courier prices
+
+`courier_card.csv` holds a price for each weight and distance band (`max_kg`,
+`max_km`, `price`, and `per`: whether one parcel is a `unit` or an `order`).
+Type it from the courier's price list, or learn it from past charges:
+
+```bash
+sca cost courier charges.csv    # order_id, date, weight_kg, distance_km, charge (+ units)
+```
+
+It learns from the older 80% of the days, scores itself on the newest charges,
+prints the error next to one flat price, and only then learns from everything.
+Courier prices move, so repeat it each month. Heavier or farther than the card
+goes, the last price is used and the report warns you.
+
+### Paid time that is not work on an order
+
+`productive_share` is hours worked on orders divided by hours paid. Pass last
+month's wages to get it from your own bill:
+
+```bash
+sca cost run orders.csv products.csv --wages-bill 48000
+```
+
+The engine cannot find this share by itself. It spreads breaks and waiting over
+the orders in proportion to their work. It does not explain them.
 
 A door and store mix can come from a destination column (best), a `door_share`
 per product, or one split for everything.
@@ -68,54 +101,82 @@ This needs `revenue` in the order file and `unit_cost` in the product file.
 A missing cost can only make an order look better, so a loss is reported as a
 loss, and a profit with a cost missing is reported as "not sure".
 
+An order whose result is within 15% of its own cost is "too close to call",
+because that is about the usual error. Check those before acting on them.
+
 ## Test: a company whose true costs are known
 
-The demo simulates 30 days minute by minute: about 5,200 orders, three areas, vans that
-run out of time, and one truck for eight stores. The engine sees only the files
-and the setup answers. The comparison is one flat cost per door order, set to
-the true average, which is the best a flat cost can do.
+The demo simulates a company minute by minute: three areas, vans that run out of
+time, part-full vans combined into mixed routes, failed first visits, and one
+truck for eight stores. The engine sees only the files and the setup answers.
 
-| check, 5 random seeds | this engine | one flat cost |
+Settings were chosen on seeds 1 to 5. The table is seeds 11 to 20, run once
+after the code was frozen: 33,880 door orders over 20 days each, with the
+productive share learned from the month before.
+
+| check | before this fix | now |
 |---|---:|---:|
-| average error on a door order (delivery and warehouse work) | 14 to 15% | 52 to 53% |
-| really losing door orders that were found (seed 5) | 426 of 560 | 346 of 560 |
-| door orders flagged as losing (seed 5) | 522 | 1,143 |
+| average error on a door order (delivery and warehouse work) | 14.3% | 11.3% |
+| error of the van share, mixed routes only | 19.5% | 15.8% |
+| far drops on mixed routes, charged against true cost | 84% | 93% |
+| warehouse wages explained, average (worst month off by) | 84% (22 points) | 100% (7 points) |
+| losing orders reported as earning | 1,052 of 5,670 (19%) | 132 of 5,670 (2%) |
 
-Counting assembly time in the van's share matters: with every drop counted
-equally, the error on seed 5 was 34%.
+**The last row is partly a new label.** Orders near zero
+are now called "too close to call" instead of earning or losing. An independent
+run on ten more seeds (21 to 30) shows both views:
 
-## Test: real parcel freight charges
+| losing orders, seeds 21 to 30 | found | of those called losing, really losing | missed |
+|---|---:|---:|---:|
+| without the label | 89% | 87% | 11% |
+| with the label | 70% called losing, 28% too close to call | 97% | 2% |
+| one flat cost, without the label | 78% | 57% | 22% |
 
-On 32,156 test orders from the public
+So the fair figure for how many losing orders the engine misses is 11%.
+
+Without `distance_km` and `visits` in the order file, far drops on mixed routes
+stay at 84% and the error is 14.5%, so those two columns are what fixes it.
+
+## Test: real parcel charges
+
+The courier card was learned from orders up to April 2018 in the public
 [Olist dataset](https://huggingface.co/datasets/aviahYadler/Olist_Ecommerce_Dataset)
-(files not included), delivery cost was compared with the freight charged per order:
+(files not included), and then used once, through the engine, on the 26,069
+orders of May to August 2018:
 
-| method | error per order |
-|---|---:|
-| this engine | about 50% |
-| a price table by weight and route | 32% |
+| method | error per order | money explained |
+|---|---:|---:|
+| courier card by weight and distance | 27.7% | 86.5% |
+| one flat price (all the engine had before) | 50.4% | 92.8% |
 
-Error is the total absolute miss divided by the total charged. The pack has one
-courier price per parcel, with no weight or distance, so a table that has both
-does better. Read this as not proven rather than wrong: Olist records what the
-customer was charged, not what delivery cost. The rest of the engine (warehouse
-work, storage, van and truck sharing) has no real-data test at all.
+Error is the total absolute miss divided by the total charged. The card explained
+only 87% of the money because prices rose in 2018 and it was not learned again
+during the four months. **Learn the card again every month.**
+
+An independent run, with the card learned on orders before April 2018 and scored
+on the orders after, gave 27.3% for this card, 31.8% for a table by weight and
+route, and 50.4% for one flat price. On earlier months, a larger model that also knew the size,
+price and states of each parcel still missed by about 23%, so weight and distance
+get most of what this data can give.
+
+Olist records what the customer was charged, not what delivery cost the seller.
 
 ## What it does not do well
 
-- **Courier prices ignore weight and distance.** See the Olist test.
-- **Van and truck sharing is tested on made-up data only.** The demo company
-  follows the same kind of rules as the engine, so real data will be harder.
-- **Single orders are estimates.** At about 15% error, one in four losing orders
-  is missed on seed 5. Trust averages by product and area before single orders.
-- **It explains about 84% of the demo's warehouse wages.** The rest is paid time
-  that is not work on an order. Pass `--warehouse-bill` to see your own gap, and
-  put breaks and waiting in the hourly rate to close it.
+- **Single orders are estimates**, 11% off on made-up data and 28% off on real
+  parcel charges. Trust averages by product and area first.
+- **Van and truck sharing is tested on made-up data only.** The demo follows the
+  same kind of rules as the engine, so real data will be harder. A real test
+  needs route sheets with stop times. No public dataset we found has them
+  together with costs.
+- **Far drops on mixed routes are still about 7% undercharged.** Distance from
+  the warehouse is not the road driven. Closing the rest needs the real route.
+- **The wage result depends on a steady business.** The share comes from the
+  month before, and a month with unusual waiting will be off (up to 10 points in
+  the demo, on seeds 21 to 30).
 - **100% of the vehicle bill is explained by construction**, because counted
   vehicles are shared out in full. It proves nothing is lost or counted twice.
   It does not prove that each order got the right share.
-- **Areas are easy in the demo**, because each van serves one area. On a route
-  that mixes near and far drops, far ones are undercharged.
 - **Store costs leave out the shop's rent and staff.** They do not show that
   stores are cheaper overall.
 - **No route planning and no delivery-frequency trade-off yet.** "10% better"
