@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import backtest, floor, forecast, importer, planner, standards, workspace
+from . import backtest, floor, forecast, importer, margin, planner, standards, workspace
 
 
 @dataclass
@@ -108,18 +108,33 @@ class PlanningAgent:
         fc = fc if fc is not None else workspace.load("forecast.csv")
         std = workspace.load("standards.csv")
         roster = workspace.load("roster.csv")
-        plan = planner.plan_day(fc, std, roster, assumptions, absent, workspace.activity_flows())
+        flows = workspace.activity_flows()
+        policy = margin.load_policy()
+        date = str(fc["date"].iloc[0]) if "date" in fc.columns and len(fc) else None
+        margins = (margin.for_day(date, std, policy, flows=flows) if date
+                   else margin.uplifts(pd.DataFrame(columns=["date", "activity", "ratio"]), "", margin.MarginPolicy(None), flows))
+        plan = planner.plan_day(fc, std, roster, assumptions, absent, flows,
+                                uplift={k: v["uplift"] for k, v in margins.items()})
         s, a = plan["summary"], plan["assignments"]
         workspace.save(s, "plan_summary.csv")
         workspace.save(a, "plan_assignments.csv")
         workspace.save(plan["workload"], "plan_workload.csv")
         warnings = [f"{r.activity}: {r.shortfall_hours} standard hours not covered"
                     for r in s.itertuples() if r.shortfall_hours > 0]
+        unknown = sorted(set(absent or []) - set(roster["worker_id"].astype(str)))
+        if unknown:
+            warnings.append(f"absent ids not in the roster, so nobody was taken off for them: {', '.join(unknown[:10])}"
+                            + (", ..." if len(unknown) > 10 else ""))
         return AgentResult(
             self.name,
             f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
             f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).",
             {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
+             "absent": len(s.attrs["absent"]),
+             "safety_margin": {"target_coverage": policy.target_coverage,
+                               "lookback_days": policy.lookback_days, "by_activity": margins,
+                               "how": "forecast hours x uplift; uplift = the forecast miss that "
+                                      "target_coverage of recent days stayed under"},
              "solver_status": s.attrs["solver_status"],
              "productive_hours_per_person": plan["assumptions"].productive_hours},
             warnings)
@@ -222,11 +237,16 @@ class Coordinator:
                 lines.append(f"  - warning: {w}")
         plan = next((r for r in results if r.agent == "planning"), None)
         if plan:
-            lines += ["", "| activity | workload h | required FTE | headcount | shortfall h | cross-trained |",
-                      "|---|---:|---:|---:|---:|---:|"]
+            lines += ["", "| activity | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|"]
             for s in plan.data["summary"]:
-                lines.append(f"| {s['activity']} | {s['workload_hours']} | {s['required_fte']} | "
+                lines.append(f"| {s['activity']} | {s['forecast_hours']} | x{s['margin_uplift']:.2f} | "
+                             f"{s['workload_hours']} | {s['required_fte']} | "
                              f"{s['headcount']} | {s['shortfall_hours']} | {s['cross_trained_moves']} |")
+            m = plan.data.get("safety_margin", {})
+            if m.get("target_coverage"):
+                lines += ["", f"Safety margin: planned to cover {m['target_coverage']:.0%} of days, using how far the "
+                          f"forecast missed over the last {m['lookback_days']} days. Change it with `sca margin set`."]
             lines += ["", f"Each person gives {plan.data['productive_hours_per_person']:.2f} productive hours "
                       "(shift minus breaks, times utilisation), adjusted for their own speed."]
         std = next((r for r in results if r.agent == "standards"), None)

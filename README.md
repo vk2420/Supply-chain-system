@@ -1,16 +1,21 @@
 # Supply Chain Agents
 
-An open source, install-once labour planner for warehouses, built as a small
+An open source, install-once planner for warehouses and stock, built as a small
 team of agents. Plug it into Claude (or any MCP client) and ask:
-*"How many people do I need tomorrow, and where?"*
+*"How many people do I need tomorrow, and where?"* or
+*"What should I reorder today, and how much?"*
 
 The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.2). Runs end to end on a synthetic warehouse, and imports
-> your own task history so you can backtest it against the shifts you actually
-> ran. No company data is included in this repository.
+> Status: early (v0.4). Three packs: warehouse labour (runs end to end on a
+> synthetic warehouse, imports your task history, backtests against the shifts
+> you ran), inventory replenishment (min-max, (s,Q), (R,S), EOQ, fill-rate
+> safety stock, trained and tested on public Kaggle sales data), and quick
+> commerce (lost sales to stockouts, forecast, SKU calls, tested on
+> FreshRetailNet-50K). No company
+> data is included in this repository.
 
 ## Why
 
@@ -32,20 +37,16 @@ any MCP client.
 
 | pack | the question it answers | status |
 |---|---|---|
-| Labour: daily plan | How many people do I need tomorrow, in which activity? | available |
+| Daily brief | What do I need to act on today, across people and stock? | available (`sca brief`) |
+| Labour: daily plan | How many people do I need tomorrow, in which activity? | available (`sca plan`) |
 | Labour: core team sizing | How many permanent people per department, and whom to cross-train? | [in review](https://github.com/vk2420/Supply-chain-system/pull/1) |
-| Inventory replenishment | When and how much should I reorder, per SKU? | [in review](https://github.com/vk2420/Supply-chain-system/pull/2) |
+| Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
+| Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | available (`sca qcom`) |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
 
-**Try it in 60 seconds** (needs [uv](https://docs.astral.sh/uv/)):
-
-```bash
-uv tool install git+https://github.com/vk2420/Supply-chain-system
-sca demo
-```
-
-No account, API key or data of your own needed: `sca demo` builds a
-synthetic warehouse and plans its next day on your laptop.
+**Try it in 60 seconds:** run the two commands under [Install](#install-one-time).
+No account, API key or data of your own is needed. Everything runs on
+synthetic data on your laptop.
 
 ## Install (one time)
 
@@ -53,9 +54,24 @@ You need [uv](https://docs.astral.sh/uv/) (or pipx).
 
 ```bash
 uv tool install git+https://github.com/vk2420/Supply-chain-system
-sca demo
+sca brief --demo
 ```
 
+`sca brief --demo` builds a fictional warehouse and a fictional snack brand and
+prints a one-page **daily brief**: tomorrow's headcount per activity, today's
+reorders and the dark-store SKUs that keep running out, each line with the
+numbers that produced it:
+
+```
+- People: 126 on shift for 2026-05-05 (planned to cover 80% of days), 4 spare.
+- Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
+- Stockout risks: 422 store-SKUs ran out on 2+ of the last 7 days; 1,046 units (5% of demand) lost this week.
+
+| picking | 39 | 6,298 units outbound forecast (+2% on the usual Tuesday) = 260 standard hours;
+            x1.05 safety margin -> 274 h / 6.8 h per person; 13 borrowed from another activity |
+```
+
+See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
 `sca demo` builds a fictional warehouse called **DC-01** (three departments:
 Furniture, Home Goods, Bulky; 130 workers; 120 days of history) and plans the
 next day:
@@ -108,14 +124,72 @@ three headcounts per activity: what it would have planned, what the work that
 actually arrived needed at standard pace, and what you ran. On the demo site,
 which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 
-| | over-staffed (person-days) | short-staffed (person-days) |
-|---|---:|---:|
-| shifts the site ran | 295.5 | 38.1 |
-| this planner | 87.6 | 53.3 |
+| | over-staffed (person-days) | short-staffed (person-days) | days short |
+|---|---:|---:|---:|
+| shifts the site ran | 295.5 | 38.1 | 12 |
+| plan straight to the forecast | 87.6 | 53.3 | 15 |
+| plan with the default safety margin (cover 80% of days) | 225.2 | 12.9 | 4 |
 
-Far less over-staffing, but more short days, because the plan has no safety
-margin yet. That trade-off is exactly what a backtest on your own data should
-show you before you trust it.
+A forecast is a middle guess, so planning exactly to it leaves the floor short
+on roughly every other day. The **safety margin** lifts each activity's hours
+by the forecast miss that a chosen share of recent days stayed under, like
+safety stock for people. One knob, `target_coverage`; `sca backtest --sweep`
+prints the whole trade-off so you can pick it on your own data, and
+`sca margin set --short-cost 3 --over-cost 1` picks it from what a short and a
+surplus person-day cost you. Details in [docs/safety-margin.md](docs/safety-margin.md).
+
+## Inventory replenishment
+
+Reorder points, min-max levels, order quantities and an order proposal per SKU
+and location, from your sales history:
+
+```bash
+sca inventory backtest sales.csv                 # train on one year, test on the next
+sca inventory plan sales.csv --stock stock.csv   # min / max per SKU today + what to order
+```
+
+It compares the usual days-of-cover rule of thumb with the textbook policies,
+(s,Q), min-max (s,S) and periodic (R,S), with EOQ order sizes and safety stock
+set from a **fill-rate target** through the normal loss function, or from the
+real distribution of past demand for lumpy items. Demand is segmented by
+Syntetos-Boylan class (smooth, erratic, intermittent, lumpy) and ABC; lumpy
+items are forecast with Croston-SBA. Then it **trains**: on the year before the
+test year it corrects each segment's safety factor until the target is met and
+picks the cheapest policy per segment. The test year is never seen.
+
+Tested on two public Kaggle datasets (files not included; see
+[docs/replenishment.md](docs/replenishment.md) for links and all formulas):
+
+| dataset | rule of thumb | this planner (target 95%) |
+|---|---|---|
+| 500 store-item series, daily retail, tested on 2017 | 100% fill, 13.3 days of stock | 95.0% fill, 4.7 days of stock |
+| 2,849 product-warehouse series, lumpy B2B orders, tested on 2016 | 87.9% fill, 16.2 days | 96.7% fill, 30.9 days, 34% lower total cost |
+
+On the retail data it hits whatever target it is given on the unseen year:
+95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%, with 57 to
+64% less stock than the rule of thumb.
+
+## Quick commerce
+
+For brands selling through dark stores (Blinkit, Zepto, Swiggy Instamart and
+the like): how many sales stockouts cost you, what demand really was, a
+forecast per SKU and store, and a keep / fix / cut / grow call per SKU with the
+numbers behind it.
+
+```bash
+sca qcom demo                       # fictional snack brand, no data or keys needed
+sca qcom analyse sales.csv          # date, store, product, units (+ oos_hours, discount, ...)
+```
+
+Tested on [FreshRetailNet-50K](https://arxiv.org/abs/2505.16319) (50,000 SKU ×
+store series, 898 front warehouses, hourly stock status; files not included).
+See [docs/quick-commerce.md](docs/quick-commerce.md) for the method and all
+results.
+
+| check | sales taken as demand | this pack |
+|---|---|---|
+| 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
+| forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
 
 ## Use it from Claude (MCP)
 
@@ -137,12 +211,17 @@ For Claude Code: `claude mcp add supply-chain-agents -- uvx --from git+https://g
 
 Then ask things like:
 
+- "Give me today's brief." (or "...on demo data")
+- "Show me the safety margin trade-off, then set it so a short day counts 3x a surplus one."
 - "Generate the demo warehouse and plan tomorrow."
 - "Import ~/exports/tasks_q3.csv with my mapping and tell me what was dropped."
 - "Backtest the last 4 weeks against the shifts we ran."
 - "W004 and W017 called in sick. Re-plan."
 - "Furniture volume is 20% above forecast. What changes?"
 - "It's 4 hours into the shift and picking has done 90 standard hours. Are we on pace?"
+- "Backtest replenishment on ~/data/sales.csv with a 5-day lead time and a 98% fill rate."
+- "Here is today's stock file. What should I order?"
+- "One SKU sells 40 a day, sd 12, lead time 5 days. Min, max and EOQ?"
 
 ### Tools
 
@@ -159,6 +238,17 @@ Then ask things like:
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
+| `safety_margin_tradeoff` | Backtest | over vs short staffing at several safety margins |
+| `set_safety_margin` | Planning | target share of days covered, or from the cost of short vs surplus |
+| `daily_brief` | Coordinator | headcount, reorders and stockout risks in one page, each with its reason |
+| `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
+| `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
+| `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
+| `qcom_demo` | Quick commerce | the whole pack on a fictional brand, graded against hidden demand |
+| `qcom_analyse` | Quick commerce | lost sales, availability, forecast backtest and SKU calls, with receipts |
+| `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
+| `check_answer` | all packs | finds numbers, dates and ids in a draft answer that no tool returned, or that belong to another item |
+| `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
 
 ## How it works
 
@@ -197,7 +287,8 @@ your MCP client sends tool output to its own model.
 
 ## Domain packs
 
-The MCP server loads tools from **packs**. Warehouse labour is the first one.
+The MCP server loads tools from **packs**. Warehouse labour is the first one,
+inventory replenishment the second, quick commerce the third.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -213,6 +304,10 @@ sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R
 sca backtest [--days 28]  compare the plan with the shifts you ran
 sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
+sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
+sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
+sca qcom demo             quick commerce on a fictional snack brand
+sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
 sca mcp                   start the MCP server (stdio)
 ```
 
@@ -235,6 +330,7 @@ pytest
 - [x] Backtest against the shifts you actually ran
 - [x] Pack layer so other domains can plug into the same server
 - [ ] Safety-margin setting tuned from the backtest
+- [x] Check a draft answer against the tool results (`check_answer`)
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

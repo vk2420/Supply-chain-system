@@ -10,4 +10,5 @@ build/
 # Workspace data (keep real data out of the repo)
 *.csv
 !examples/*.csv
+*.parquet
 .blocked-terms

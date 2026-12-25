@@ -1,4 +1,4 @@
-"""Command line: demo, generate, template, import, backtest, plan, standards, mcp."""
+"""Command line: brief, demo, generate, template, import, backtest, margin, plan, standards, inventory, qcom, mcp."""
 
 from __future__ import annotations
 
@@ -61,13 +61,104 @@ def cmd_import(args) -> None:
 
 
 def cmd_backtest(args) -> None:
+    if args.sweep:
+        from . import backtest
+        r = backtest.sweep(args.days)
+        print(json.dumps(r["rows"], indent=2, default=str) if args.json else r["report_markdown"])
+        return
     res = BacktestAgent().run(args.days)
     print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
+
+
+def cmd_margin(args) -> None:
+    from . import margin
+    if args.margin_cmd == "set":
+        if args.off:
+            pol = margin.MarginPolicy(target_coverage=None)
+        elif args.short_cost is not None and args.over_cost is not None:
+            pol = margin.MarginPolicy.from_costs(args.short_cost, args.over_cost)
+        elif args.coverage is not None:
+            if not 0 < args.coverage < 1:
+                raise ValueError("--coverage must be between 0 and 1, e.g. 0.8")
+            pol = margin.MarginPolicy(target_coverage=args.coverage)
+        else:
+            raise ValueError("give --coverage, or --short-cost and --over-cost, or --off")
+        if args.lookback:
+            pol.lookback_days = args.lookback
+        print(f"Saved {margin.save_policy(pol)}")
+    pol = margin.load_policy()
+    cov = "off (plan straight to the forecast)" if pol.target_coverage is None else f"{pol.target_coverage:.0%} of activity-days"
+    print(f"Safety margin: cover {cov}, learned from the last {pol.lookback_days} days of forecast misses.")
+    print("See the trade-off with `sca backtest --sweep`.")
+
+
+def cmd_brief(args) -> None:
+    from . import brief
+    if args.demo:
+        out = brief.demo()
+    else:
+        out = brief.build(args.date, args.qcom_sales, args.stock, args.stock_level, args.absent,
+                          args.lead_time, args.fill_rate, args.missing_stock_is_zero)
+    if args.json:
+        print(json.dumps({k: v for k, v in out.items() if k != "report_markdown"}, indent=2, default=str))
+    else:
+        print(out["report_markdown"])
+        print("\nSaved:", ", ".join(out["files"]), file=sys.stderr)
+
+
+def _inv_cfg(args) -> dict:
+    keys = ["fill_rate", "lead_time", "lead_time_sd", "review_period", "unit_cost", "order_cost",
+            "holding_rate", "lost_sale_cost", "pack_size", "moq", "test_days"]
+    cfg = {k: getattr(args, k) for k in keys}
+    cfg["lost_sales"] = None if args.demand_mode == "auto" else args.demand_mode == "lost"
+    return cfg
+
+
+def cmd_inv_backtest(args) -> None:
+    from .inventory_pack import run_backtest
+    r = run_backtest(args.sales, args.format, args.mapping, args.start, args.end, **_inv_cfg(args))
+    print(json.dumps({k: v for k, v in r.items() if k != "report_markdown"}, indent=2, default=str)
+          if args.json else r["report_markdown"])
+    print(f"\nSaved: {', '.join(r['files'])}", file=sys.stderr)
+
+
+def cmd_inv_plan(args) -> None:
+    from .inventory_pack import run_plan
+    r = run_plan(args.sales, args.stock, args.format, args.mapping, args.start, args.end,
+                 missing_stock_is_zero=args.missing_stock_is_zero, **_inv_cfg(args))
+    if args.json:
+        print(json.dumps(r, indent=2, default=str))
+        return
+    for w in r["warnings"]:
+        print("warning:", w)
+    print(f"Parameters for {r['series']} series as of {r['as_of']}. Policy per demand class: {r['choice']}")
+    print(pd.DataFrame(r["preview"]).to_string(index=False))
+    if "orders" in r:
+        print(f"\n{r['orders']} order lines, {r['order_units']:,.0f} units.")
+    print("Saved:", ", ".join(r["files"]))
 
 
 def cmd_mcp(args) -> None:
     from .mcp_server import main
     main()
+
+
+def cmd_qcom(args) -> None:
+    import json as _json
+
+    from . import qcom_data
+    from .qcom_pack import _load, run
+    if args.qcom_cmd == "demo":
+        p, truth = qcom_data.synthetic(seed=args.seed)
+        out = run(p, truth, title="Quick commerce demo: fictional snack brand")
+    else:
+        p = _load(args.sales, args.eval, args.sample)
+        out = run(p, products_file=args.products, test_days=args.test_days)
+    if args.json:
+        print(_json.dumps(out["summary"], indent=2, default=float))
+    else:
+        print(out["report_markdown"])
+        print("Files:", *out["files"], sep="\n  ")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -103,10 +194,80 @@ def main(argv: list[str] | None = None) -> None:
 
     s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")
     s.add_argument("--days", type=int, default=28)
+    s.add_argument("--sweep", action="store_true", help="repeat at several safety margins: over vs short trade-off")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_backtest)
 
+    m = sub.add_parser("margin", help="show or set the labour plan's safety margin")
+    msub = m.add_subparsers(dest="margin_cmd", required=True)
+    msub.add_parser("show", help="print the current margin policy").set_defaults(fn=cmd_margin)
+    s = msub.add_parser("set", help="set the target share of days covered")
+    s.add_argument("--coverage", type=float, help="e.g. 0.8 = plan so 80%% of activity-days are fully covered")
+    s.add_argument("--short-cost", dest="short_cost", type=float, help="cost of one person-day short")
+    s.add_argument("--over-cost", dest="over_cost", type=float, help="cost of one surplus person-day")
+    s.add_argument("--lookback", type=int, help="days of forecast misses to learn from (default 56)")
+    s.add_argument("--off", action="store_true", help="no margin: plan straight to the forecast")
+    s.set_defaults(fn=cmd_margin)
+
+    s = sub.add_parser("brief", help="one-page daily brief: headcount, reorders, stockout risks, with reasons")
+    s.add_argument("--demo", action="store_true", help="build a fictional site and brand first (no data needed)")
+    s.add_argument("--date", help="day to staff, default: day after the last history date")
+    s.add_argument("--qcom-sales", dest="qcom_sales", help="dark-store daily sales CSV with oos_hours")
+    s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+    s.add_argument("--missing-stock-is-zero", dest="missing_stock_is_zero", action="store_true",
+                   help="items with no row in --stock have none left (default: stock unknown, no order)")
+    s.add_argument("--stock-level", dest="stock_level", choices=["store", "city"], help="what 'location' in --stock is")
+    s.add_argument("--lead-time", dest="lead_time", type=int, help="days from order to stock (default 3)")
+    s.add_argument("--fill-rate", dest="fill_rate", type=float, help="target fill rate for reorders (default 0.95)")
+    s.add_argument("--absent", nargs="*", default=[], help="absent worker ids")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_brief)
+
     sub.add_parser("standards", help="estimate standards and print them").set_defaults(fn=cmd_standards)
+
+    inv = sub.add_parser("inventory", help="replenishment: min-max, (s,Q), (R,S), EOQ, safety stock")
+    isub = inv.add_subparsers(dest="inv_cmd", required=True)
+    for name, fn, help_ in [("backtest", cmd_inv_backtest, "train on one year of sales, test on the next"),
+                            ("plan", cmd_inv_plan, "min / max per SKU today, and orders if you pass --stock")]:
+        s = isub.add_parser(name, help=help_)
+        s.add_argument("sales", help="sales history CSV (generic, or a Kaggle store-item / product-demand file)")
+        s.add_argument("--format", default="auto", choices=["auto", "generic", "store-item", "product-demand"])
+        s.add_argument("--mapping", help="mapping.json with 'columns' for a generic file")
+        s.add_argument("--start", help="ignore sales before this date")
+        s.add_argument("--end", help="ignore sales after this date")
+        s.add_argument("--fill-rate", dest="fill_rate", type=float, default=0.95)
+        s.add_argument("--lead-time", dest="lead_time", type=int, default=7)
+        s.add_argument("--lead-time-sd", dest="lead_time_sd", type=float, default=0.0)
+        s.add_argument("--review-period", dest="review_period", type=int, default=7)
+        s.add_argument("--unit-cost", dest="unit_cost", type=float, default=10.0)
+        s.add_argument("--order-cost", dest="order_cost", type=float, default=20.0)
+        s.add_argument("--holding-rate", dest="holding_rate", type=float, default=0.25)
+        s.add_argument("--shortage-cost", dest="lost_sale_cost", type=float, default=3.0)
+        s.add_argument("--pack-size", dest="pack_size", type=float, default=1.0)
+        s.add_argument("--moq", type=float, default=0.0)
+        s.add_argument("--test-days", dest="test_days", type=int, default=365)
+        s.add_argument("--demand-mode", dest="demand_mode", default="auto", choices=["auto", "lost", "backorder"],
+                       help="unmet demand is lost (retail) or backordered (B2B); auto picks by file format")
+        s.add_argument("--json", action="store_true")
+        if name == "plan":
+            s.add_argument("--stock", help="CSV with item, location, on_hand, on_order")
+            s.add_argument("--missing-stock-is-zero", dest="missing_stock_is_zero", action="store_true",
+                           help="items with no row in --stock have none left (default: stock unknown, no order)")
+        s.set_defaults(fn=fn)
+    q = sub.add_parser("qcom", help="quick commerce: lost sales to stockouts, forecast, SKU calls")
+    qsub = q.add_subparsers(dest="qcom_cmd", required=True)
+    s = qsub.add_parser("demo", help="run on a fictional snack brand with hidden true demand")
+    s.add_argument("--seed", type=int, default=11)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_qcom)
+    s = qsub.add_parser("analyse", help="analyse a daily sales CSV or FreshRetailNet-50K parquet")
+    s.add_argument("sales", help="CSV with date, store, product, units (+ optional oos_hours, discount, ...) or .parquet")
+    s.add_argument("--eval", help="FreshRetailNet eval.parquet, appended as the last week")
+    s.add_argument("--products", help="CSV with product, price, unit_cost, commission_rate for margins")
+    s.add_argument("--sample", type=int, help="keep a random sample of this many store x product series")
+    s.add_argument("--test-days", dest="test_days", type=int, default=7)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_qcom)
     sub.add_parser("mcp", help="start the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
     args = p.parse_args(argv)
