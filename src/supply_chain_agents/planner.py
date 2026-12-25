@@ -52,7 +52,8 @@ def workload(fc: pd.DataFrame, standards: pd.DataFrame, flows: dict[str, str] | 
                  "units": int(units), "min_per_unit": round(mpu, 4),
                  "hours": round(units * mpu / 60, 2), "standard_source": src}
             )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["activity", "department", "sku_class", "units", "min_per_unit",
+                                       "hours", "standard_source"])
 
 
 def assign(

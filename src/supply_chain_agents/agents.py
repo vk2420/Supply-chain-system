@@ -68,6 +68,10 @@ class DataAgent:
                 info[fname]["date_range"] = [str(df["date"].min()), str(df["date"].max())]
             if fname == "volumes.csv" and not missing:
                 info[fname]["date_range"] = [str(df["date"].min()), str(df["date"].max())]
+                if len(df):
+                    suspects = forecast.History(df, workspace.calendar()).suspects()
+                    info[fname]["suspect_days"] = suspects
+                    warnings += forecast.suspect_messages(suspects)
         ok = not warnings
         return AgentResult(self.name, "All input files look usable." if ok else
                            f"{len(warnings)} issue(s) found in the input files.", info, warnings)
@@ -93,13 +97,15 @@ class VolumeAgent:
 
     def run(self, date: str) -> AgentResult:
         vol = workspace.load("volumes.csv")
-        fc = forecast.forecast(vol, date)
+        cal = workspace.calendar()
+        fc = forecast.forecast(vol, date, calendar=cal)
         workspace.save(fc, "forecast.csv")
         totals = fc.groupby("department")[["inbound_units", "outbound_units"]].sum()
         return AgentResult(self.name, f"Forecast for {date}: {int(fc['inbound_units'].sum())} units in, "
                            f"{int(fc['outbound_units'].sum())} units out.",
                            {"by_department": totals.reset_index().to_dict("records"),
-                            "backtest_last_21_days": forecast.backtest(vol)})
+                            "closed": fc.attrs["closed"],
+                            "backtest_last_21_days": forecast.backtest(vol, calendar=cal)}, fc.attrs["notes"])
 
 
 class PlanningAgent:
@@ -112,6 +118,8 @@ class PlanningAgent:
         roster = workspace.load("roster.csv")
         flows = workspace.activity_flows()
         policy = margin.load_policy()
+        if not fc[["inbound_units", "outbound_units"]].to_numpy().any():
+            return self._closed(roster, flows, policy, absent, assumptions or planner.ShiftAssumptions())
         date = str(fc["date"].iloc[0]) if "date" in fc.columns and len(fc) else None
         margins = (margin.for_day(date, std, policy, flows=flows) if date
                    else margin.uplifts(pd.DataFrame(columns=["date", "activity", "ratio"]), "", margin.MarginPolicy(None), flows))
@@ -150,6 +158,27 @@ class PlanningAgent:
                      f"their home department, {ot:.1f} overtime hours, {plan['flex_people']} flex people.")
         return AgentResult(self.name, text, data, warnings)
 
+    def _closed(self, roster, flows, policy, absent, assumptions) -> AgentResult:
+        """No work forecast: nobody is rostered, and yesterday's plan files are not left behind."""
+        s = pd.DataFrame([{"activity": a, "forecast_hours": 0.0, "margin_uplift": 1.0, "workload_hours": 0.0,
+                           "required_fte": 0.0, "headcount": 0, "capacity_hours": 0.0, "overtime_hours": 0.0,
+                           "flex_hours": 0.0, "shortfall_hours": 0.0, "cross_trained_moves": 0} for a in flows])
+        workspace.save(s, "plan_summary.csv")
+        workspace.save(pd.DataFrame(columns=["worker_id", "activity", "capacity_hours", "primary_activity"]),
+                       "plan_assignments.csv")
+        workspace.save(pd.DataFrame(columns=["activity", "department", "sku_class", "units", "min_per_unit", "hours",
+                                             "standard_source"]), "plan_workload.csv")
+        workspace.path("plan_by_department.csv").unlink(missing_ok=True)
+        ids = roster["worker_id"].astype(str)
+        away = set(absent or []) & set(ids)
+        return AgentResult(self.name, "Site closed or no work forecast: 0 people planned.",
+                           {"summary": _records(s), "spare_workers": [w for w in ids if w not in away],
+                            "absent": len(away), "site_closed": True,
+                            "safety_margin": {"target_coverage": policy.target_coverage,
+                                              "lookback_days": policy.lookback_days, "by_activity": {},
+                                              "how": "no work forecast, so no margin"},
+                            "solver_status": "NOT_NEEDED",
+                            "productive_hours_per_person": assumptions.productive_hours})
 
 
 class WorkforceAgent:
@@ -245,8 +274,10 @@ class ImportAgent:
     name = "import"
 
     def run(self, task_file: str, mapping_file: str | None = None, volumes_file: str | None = None,
-            roster_file: str | None = None, actual_shifts_file: str | None = None) -> AgentResult:
-        out = importer.import_history(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file)
+            roster_file: str | None = None, actual_shifts_file: str | None = None,
+            calendar_file: str | None = None) -> AgentResult:
+        out = importer.import_history(task_file, mapping_file, volumes_file, roster_file, actual_shifts_file,
+                                      calendar_file)
         warnings = [f"{r['table']}: {e}" for r in out["reports"] for e in r["errors"] + r["warnings"]]
         kept = out["reports"][0]
         summary = (f"Imported {kept['rows_out']} of {kept['rows_in']} tasks; wrote {', '.join(out['written'])}."

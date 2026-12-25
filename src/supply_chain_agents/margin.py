@@ -67,10 +67,13 @@ def save_policy(policy: MarginPolicy) -> str:
 def forecast_misses(volumes: pd.DataFrame, std: pd.DataFrame, flows: dict[str, str],
                     dates: list[str]) -> pd.DataFrame:
     """needed hours / forecast hours per activity for each date, forecasting only from earlier days."""
+    h = forecast.History(volumes, workspace.calendar())
     rows = []
     for d in dates:
+        if any(s["date"] == d for s in h.suspects(h.position(d) + 1)):
+            continue  # a likely typing error is not a forecast miss
         try:
-            fc = forecast.forecast(volumes, d)
+            fc = forecast.forecast(h, d)
         except ValueError:
             continue
         real = volumes[volumes["date"] == d]

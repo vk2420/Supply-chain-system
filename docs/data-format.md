@@ -93,6 +93,18 @@ Everything is written to `import_report.md`.
 
 Pass it with `sca import ... --actual-shifts shifts.csv`.
 
+### Calendar (optional): closed days, promotions, holidays
+
+| column | type | example |
+|---|---|---|
+| date | YYYY-MM-DD, past or future, one row per date | 2026-03-20 |
+| closed | `yes`, `no` or empty | yes |
+| event | a name, spelled the same each time | spring promo |
+
+Pass it with `sca import ... --calendar calendar.csv`, or put it in the workspace. `closed = no`
+opens a weekday the planner would treat as closed. Any row with an event, or with `closed = no`, also
+confirms an unusual volume on that date as real. See [forecast.md](forecast.md).
+
 ## 3. Working files
 
 ### task_log.csv

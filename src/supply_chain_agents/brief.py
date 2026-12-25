@@ -71,6 +71,8 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
             why += f"; {s['flex_hours']:.0f} h from flex/temp staff"
         if s["shortfall_hours"] > 0:
             why += f"; SHORT by {s['shortfall_hours']:.0f} h even with everyone on"
+        if plan.get("site_closed"):
+            why = "site closed or no work forecast"
         rows.append({"activity": s["activity"], "headcount": int(s["headcount"]), "because": why})
     return {"date": date, "headcount": int(sum(r["headcount"] for r in rows)),
             "spare": len(plan["spare_workers"]), "absent": plan["absent"],

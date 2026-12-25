@@ -41,9 +41,10 @@ def run(window_days: int = 28, assumptions: planner.ShiftAssumptions | None = No
     ph = assumptions.productive_hours
     misses = _misses if _misses is not None else _all_misses(volumes, std, flows, days[-1])
 
+    hist = forecast.History(volumes, workspace.calendar())
     rows = []
     for d in days:
-        fc = forecast.forecast(volumes, d)
+        fc = forecast.forecast(hist, d)
         real = volumes[volumes["date"] == d]
         plan_h = planner.workload(fc, std, flows).groupby("activity")["hours"].sum()
         need_h = planner.workload(real, std, flows).groupby("activity")["hours"].sum()

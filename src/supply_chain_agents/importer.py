@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import workspace
+from . import forecast, workspace
 from .core import Field, Schema, ValidationReport, apply_mapping, validate
 
 TASK_EXPORT = Schema(
@@ -70,6 +70,14 @@ ACTUAL_SHIFTS = Schema(
      Field("headcount", "int", min_value=0, description="people who worked on it that day", example="31"),
      Field("paid_hours", "float", required=False, min_value=0, description="optional paid hours", example="279")],
     key=["date", "activity"],
+)
+
+CALENDAR = Schema(
+    "calendar",
+    [Field("date", "date", description="day it applies to, past or future", example="2026-03-20"),
+     Field("closed", required=False, description="yes if nobody works, no if a usually closed day is worked", example=""),
+     Field("event", required=False, description="promotion or holiday name, the same each time", example="spring promo")],
+    key=["date"],
 )
 
 EXAMPLE_MAPPING = {
@@ -216,7 +224,8 @@ def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
 
 def import_history(task_file: str | Path, mapping_file: str | Path | None = None,
                    volumes_file: str | Path | None = None, roster_file: str | Path | None = None,
-                   actual_shifts_file: str | Path | None = None) -> dict:
+                   actual_shifts_file: str | Path | None = None,
+                   calendar_file: str | Path | None = None) -> dict:
     mapping = read_mapping(mapping_file)
     flows = mapping.get("activity_flow") or dict(workspace.DEFAULT_FLOWS)
     raw = pd.read_csv(task_file, low_memory=False)
@@ -258,6 +267,12 @@ def import_history(task_file: str | Path, mapping_file: str | Path | None = None
         if arep.ok:
             written["actual_shifts"] = str(workspace.save(act, "actual_shifts.csv"))
 
+    if calendar_file:
+        cal = pd.read_csv(calendar_file, dtype=str)
+        forecast.read_calendar(cal)  # refuses unreadable dates, repeated dates and unclear closed values
+        reports.append(ValidationReport("calendar", len(cal), len(cal)))
+        written["calendar"] = str(workspace.save(cal, "calendar.csv"))
+
     md = "# Import report\n\n" + "\n\n".join(r.markdown() for r in reports)
     workspace.home().mkdir(parents=True, exist_ok=True)
     (workspace.home() / "import_report.md").write_text(md)
@@ -289,4 +304,5 @@ def write_templates(out_dir: str | Path, rows: int = 400, seed: int = 11) -> dic
     p = out / "example_task_export.csv"; pd.DataFrame(recs).to_csv(p, index=False); paths["task_export"] = str(p)
     p = out / "mapping.json"; p.write_text(json.dumps(EXAMPLE_MAPPING, indent=2)); paths["mapping"] = str(p)
     p = out / "actual_shifts_template.csv"; ACTUAL_SHIFTS.template().to_csv(p, index=False); paths["actual_shifts"] = str(p)
+    p = out / "calendar_template.csv"; CALENDAR.template().to_csv(p, index=False); paths["calendar"] = str(p)
     return paths
