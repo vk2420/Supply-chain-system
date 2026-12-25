@@ -423,21 +423,72 @@ def current_parameters(m: DemandMatrix, cfg: InventoryConfig | None = None, trai
     return out
 
 
-def propose_orders(params: pd.DataFrame, stock: pd.DataFrame, cfg: InventoryConfig | None = None) -> pd.DataFrame:
-    """Order proposal: for each series at or below its min, order up to max (rounded to packs)."""
-    cfg = cfg or InventoryConfig()
+def check_stock(stock: pd.DataFrame, ids: pd.DataFrame, missing_is_zero: bool = False) -> tuple[pd.DataFrame, list[str]]:
+    """Stock rows that can be ordered on, and a plain warning for everything that cannot.
+
+    Unknown stock is not zero stock. A series with no row, a blank or negative quantity,
+    or two rows for the same item and location is left out, so no order is built on a guess.
+    ``missing_is_zero`` is for exports that leave out items with no stock: only series with
+    no row at all are then read as empty.
+    """
+    need = [c for c in ("item", "on_hand") if c not in stock.columns]
+    if need:
+        raise ValueError(f"stock file is missing columns: {need} (expected item, location, on_hand, on_order)")
+    key, warnings = ["item", "location"], []
     st = stock.copy()
     st["location"] = st["location"].astype(str) if "location" in st.columns else "ALL"
     st["item"] = st["item"].astype(str)
+    if "on_order" not in st.columns:
+        st["on_order"] = 0
+        warnings.append("stock file has no on_order column; open orders were read as 0, so check for double ordering")
+    st["on_order"] = st["on_order"].where(st["on_order"].notna(), 0)
     for c in ("on_hand", "on_order"):
-        st[c] = pd.to_numeric(st.get(c, 0), errors="coerce").fillna(0)
-    df = params.merge(st[["item", "location", "on_hand", "on_order"]], on=["item", "location"], how="left")
-    df[["on_hand", "on_order"]] = df[["on_hand", "on_order"]].fillna(0)
+        st[c] = pd.to_numeric(st[c], errors="coerce")
+    known = st.merge(ids[key].astype(str).drop_duplicates(), on=key, how="inner")
+    extra = len(st) - len(known)
+
+    def names(d: pd.DataFrame) -> str:
+        shown = [f"{r.item} at {r.location}" for r in d.head(3).itertuples()]
+        return ", ".join(shown) + (", ..." if len(d) > 3 else "")
+
+    dup = known.duplicated(key, keep=False)
+    finite = np.isfinite(known[["on_hand", "on_order"]]).all(axis=1)
+    negative = (known[["on_hand", "on_order"]] < 0).any(axis=1)
+    for bad, why in ((dup, "more than one stock row"), (~dup & ~finite, "a blank or unreadable quantity"),
+                     (~dup & finite & negative, "negative stock")):
+        d = known[bad].drop_duplicates(key)
+        if len(d):
+            warnings.append(f"{len(d)} item-locations have {why}; not ordered: {names(d)}")
+    usable = known[~dup & finite & ~negative]
+    absent = ids[key].astype(str).merge(known[key].drop_duplicates(), on=key, how="left", indicator=True)
+    absent = absent[absent["_merge"] == "left_only"][key]
+    if len(absent) and missing_is_zero:
+        usable = pd.concat([usable, absent.assign(on_hand=0.0, on_order=0.0)], ignore_index=True)
+        warnings.append(f"{len(absent)} of {len(ids)} item-locations are not in the stock file; read as zero stock, as asked")
+    elif len(absent):
+        warnings.append(f"{len(absent)} of {len(ids)} item-locations are not in the stock file; stock unknown, "
+                        f"not ordered: {names(absent)}")
+    if extra:
+        warnings.append(f"{extra} stock rows match nothing in the sales history; check item and location names")
+    return usable[key + ["on_hand", "on_order"]], warnings
+
+
+def propose_orders(params: pd.DataFrame, stock: pd.DataFrame, cfg: InventoryConfig | None = None,
+                   missing_is_zero: bool = False) -> pd.DataFrame:
+    """Order proposal: for each series at or below its min, order up to max (rounded to packs).
+
+    Series whose stock is unknown get no order; ``.attrs["warnings"]`` says which and why.
+    """
+    cfg = cfg or InventoryConfig()
+    st, warnings = check_stock(stock, params[["item", "location"]], missing_is_zero)
+    df = params.merge(st, on=["item", "location"], how="inner")
     df["position"] = df["on_hand"] + df["on_order"]
     want = np.where(df["position"] <= df["min_reorder_point"], df["max_order_up_to"] - df["position"], 0)
     df["order_qty"] = rp.round_order(np.maximum(want, 0), cfg.pack_size, cfg.moq)
     df["days_of_cover"] = np.where(df["daily_demand"] > 0, df["position"] / df["daily_demand"], np.inf).round(1)
-    return df[df["order_qty"] > 0].sort_values(["abc", "days_of_cover"]).reset_index(drop=True)
+    out = df[df["order_qty"] > 0].sort_values(["abc", "days_of_cover"]).reset_index(drop=True)
+    out.attrs["warnings"] = warnings
+    return out
 
 
 # --------------------------------------------------------------------- report

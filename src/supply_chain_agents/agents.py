@@ -121,11 +121,16 @@ class PlanningAgent:
         workspace.save(plan["workload"], "plan_workload.csv")
         warnings = [f"{r.activity}: {r.shortfall_hours} standard hours not covered"
                     for r in s.itertuples() if r.shortfall_hours > 0]
+        unknown = sorted(set(absent or []) - set(roster["worker_id"].astype(str)))
+        if unknown:
+            warnings.append(f"absent ids not in the roster, so nobody was taken off for them: {', '.join(unknown[:10])}"
+                            + (", ..." if len(unknown) > 10 else ""))
         return AgentResult(
             self.name,
             f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
             f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).",
             {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
+             "absent": len(s.attrs["absent"]),
              "safety_margin": {"target_coverage": policy.target_coverage,
                                "lookback_days": policy.lookback_days, "by_activity": margins,
                                "how": "forecast hours x uplift; uplift = the forecast miss that "

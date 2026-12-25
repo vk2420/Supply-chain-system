@@ -111,7 +111,7 @@ def assign(
     sdf = pd.DataFrame(summary)
     sdf.attrs["solver_status"] = solver.StatusName(status)
     sdf.attrs["spare_workers"] = idle
-    sdf.attrs["absent"] = sorted(absent)
+    sdf.attrs["absent"] = sorted(absent & set(roster["worker_id"]))
     return sdf, adf
 
 
