@@ -1,7 +1,7 @@
 [project]
 name = "supply-chain-agents"
-version = "0.4.0"
-description = "Open source multi-agent planner for warehouses: labour standards and CP-SAT plans, inventory replenishment (min-max, EOQ, safety stock), quick commerce SKU and stockout analysis, MCP server"
+version = "0.6.0"
+description = "Open source multi-agent planner for warehouses: labour standards, core team sizing and CP-SAT plans, inventory replenishment (min-max, EOQ, safety stock), quick commerce SKU and stockout analysis, MCP server"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

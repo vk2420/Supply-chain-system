@@ -65,12 +65,17 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
                f"{plan['productive_hours_per_person']:.1f} h per person")
         if s["cross_trained_moves"]:
             why += f"; {s['cross_trained_moves']} borrowed from another activity"
+        if s.get("overtime_hours", 0) > 0:
+            why += f"; {s['overtime_hours']:.0f} h overtime"
+        if s.get("flex_hours", 0) > 0:
+            why += f"; {s['flex_hours']:.0f} h from flex/temp staff"
         if s["shortfall_hours"] > 0:
             why += f"; SHORT by {s['shortfall_hours']:.0f} h even with everyone on"
         rows.append({"activity": s["activity"], "headcount": int(s["headcount"]), "because": why})
     return {"date": date, "headcount": int(sum(r["headcount"] for r in rows)),
             "spare": len(plan["spare_workers"]), "absent": plan["absent"],
             "target_coverage": plan["safety_margin"]["target_coverage"],
+            "core_coverage_pct": plan.get("core_coverage_pct"),
             "rows": rows, "warnings": [w for r in run["results"] for w in r["warnings"]]}
 
 

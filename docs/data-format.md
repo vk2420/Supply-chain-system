@@ -77,7 +77,10 @@ Everything is written to `import_report.md`.
 - **roster**: one row per person seen in the history. Skills are activities
   with at least `min_tasks_for_skill` tasks; `skill_factor` is their minutes
   against the cell average, pulled toward 1.0 when they have few tasks. Pass
-  `--roster` to use your own (remove leavers!).
+  `--roster` to use your own (remove leavers!). `home_department` is where
+  they spent most of their time; `departments` adds any other department
+  where they did at least `min_tasks_for_skill` tasks and 10% of their time,
+  i.e. where they are already cross-trained.
 
 ## 2. Actual shifts (optional, for `sca backtest`)
 
@@ -123,6 +126,12 @@ Pass it with `sca import ... --actual-shifts shifts.csv`.
 | skills | `;`-separated activities | picking;packing |
 | skill_factor | number, 1.0 = standard pace, 1.2 = 20% slower | 0.95 |
 | shift | text (optional) | day |
+| home_department | text (optional, needed for `sca size` comparisons and cross-department plans) | Furniture |
+| departments | `;`-separated, home first (optional) | Furniture;Bulky |
+
+When `home_department` is present, the daily plan keeps each person in a
+department they are trained for and reports moves, overtime and flex hours.
+Without it, the plan treats the site as one pool, as in v0.2.
 
 ### activities.json
 
@@ -132,6 +141,10 @@ the five default activities are used.
 ### Files the tools write
 
 `standards.csv`, `forecast.csv`, `plan_summary.csv`, `plan_assignments.csv`,
-`plan_workload.csv`, `backtest.csv`, `backtest_report.md`, `import_report.md`.
+`plan_workload.csv`, `plan_by_department.csv`, `backtest.csv`,
+`backtest_report.md`, `import_report.md`, and from `sca size`:
+`core_team.csv`, `cross_training.csv`, `rest_days.csv`,
+`core_coverage_by_day.csv`, `workforce_report.md`, `workforce_policy.json`
+(the overtime and flex limits the daily plan then uses).
 The synthetic generator also writes `hidden_true_standards.csv`; importing
 your own data removes it, and grading is skipped.

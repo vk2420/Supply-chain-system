@@ -1,4 +1,4 @@
-"""Command line: brief, demo, generate, template, import, backtest, margin, plan, standards, inventory, qcom, mcp."""
+"""Command line: brief, demo, generate, template, import, backtest, margin, size, plan, standards, inventory, qcom, mcp."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import pandas as pd
 
 from . import __version__, synthetic, workspace
 from . import importer
-from .agents import BacktestAgent, Coordinator, ImportAgent, StandardsAgent
+from .agents import BacktestAgent, Coordinator, ImportAgent, StandardsAgent, WorkforceAgent
+from . import workforce
 
 
 def _next_day(volumes: pd.DataFrame) -> str:
@@ -68,6 +69,18 @@ def cmd_backtest(args) -> None:
         return
     res = BacktestAgent().run(args.days)
     print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
+
+
+def cmd_size(args) -> None:
+    base = workforce.load_policy().__dict__
+    over = {k: v for k, v in {
+        "growth_pct": args.growth, "days_per_week": args.days_per_week, "absence_rate": args.absence,
+        "flex_max_people": args.flex_max, "overtime_max_share": args.overtime_max,
+        "training_cost_shifts": args.training_cost, "shift_cost": args.shift_cost}.items() if v is not None}
+    res = WorkforceAgent().run(workforce.WorkforcePolicy.from_dict({**base, **over}), args.holdout)
+    print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
+    for w in res.warnings:
+        print(f"warning: {w}", file=sys.stderr)
 
 
 def cmd_margin(args) -> None:
@@ -197,6 +210,18 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--sweep", action="store_true", help="repeat at several safety margins: over vs short trade-off")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_backtest)
+
+    s = sub.add_parser("size", help="size the permanent team per department, cross-training and rest days")
+    s.add_argument("--growth", type=float, help="expected volume change vs history, percent")
+    s.add_argument("--days-per-week", dest="days_per_week", type=float, help="shifts per person per week (6)")
+    s.add_argument("--absence", type=float, help="absence rate, e.g. 0.05")
+    s.add_argument("--flex-max", dest="flex_max", type=int, help="most flex/temp people per day (15)")
+    s.add_argument("--overtime-max", dest="overtime_max", type=float, help="overtime as share of a shift (0.15)")
+    s.add_argument("--training-cost", dest="training_cost", type=float, help="shifts to train one person (10)")
+    s.add_argument("--shift-cost", dest="shift_cost", type=float, help="money per core shift, for the report")
+    s.add_argument("--holdout", type=int, default=28, help="last N days kept back to test the team")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_size)
 
     m = sub.add_parser("margin", help="show or set the labour plan's safety margin")
     msub = m.add_subparsers(dest="margin_cmd", required=True)

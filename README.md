@@ -9,13 +9,13 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.4). Three packs: warehouse labour (runs end to end on a
+> Status: early (v0.6). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, backtests against the shifts
-> you ran), inventory replenishment (min-max, (s,Q), (R,S), EOQ, fill-rate
-> safety stock, trained and tested on public Kaggle sales data), and quick
-> commerce (lost sales to stockouts, forecast, SKU calls, tested on
-> FreshRetailNet-50K). No company
-> data is included in this repository.
+> you ran, sizes the permanent team per department and deploys it across
+> departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
+> EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
+> data), and quick commerce (lost sales to stockouts, forecast, SKU calls,
+> tested on FreshRetailNet-50K). No company data is included in this repository.
 
 ## Why
 
@@ -63,12 +63,12 @@ reorders and the dark-store SKUs that keep running out, each line with the
 numbers that produced it:
 
 ```
-- People: 126 on shift for 2026-05-05 (planned to cover 80% of days), 4 spare.
+- People: 128 on shift for 2026-05-05 (planned to cover 80% of days), 2 spare.
 - Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
 - Stockout risks: 422 store-SKUs ran out on 2+ of the last 7 days; 1,046 units (5% of demand) lost this week.
 
-| picking | 39 | 6,298 units outbound forecast (+2% on the usual Tuesday) = 260 standard hours;
-            x1.05 safety margin -> 274 h / 6.8 h per person; 13 borrowed from another activity |
+| picking | 40 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
+            x1.09 safety margin -> 289 h / 6.8 h per person; 15 borrowed from another activity; 16 h overtime |
 ```
 
 See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
@@ -77,17 +77,62 @@ Furniture, Home Goods, Bulky; 130 workers; 120 days of history) and plans the
 next day:
 
 ```
-| activity  | workload h | required FTE | headcount | shortfall h | cross-trained |
-|-----------|-----------:|-------------:|----------:|------------:|--------------:|
-| receiving |     113.55 |         16.7 |        16 |         0.0 |             1 |
-| putaway   |     202.31 |        29.75 |        29 |         0.0 |             7 |
-| picking   |     260.41 |         38.3 |        37 |         0.0 |            12 |
-| packing   |     160.68 |        23.63 |        22 |         0.0 |             2 |
-| loading   |      94.24 |        13.86 |        14 |         0.0 |             0 |
+| activity  | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |
+|-----------|-----------:|-------:|----------:|-------------:|----------:|------------:|--------------:|
+| receiving |     109.02 |  x1.11 |    120.52 |        17.72 |        18 |         0.0 |             0 |
+| putaway   |     199.22 |  x1.11 |    220.26 |        32.39 |        31 |         0.0 |            12 |
+| picking   |     265.35 |  x1.09 |    288.65 |        42.44 |        39 |         0.0 |            14 |
+| packing   |     166.58 |  x1.09 |    180.91 |         26.6 |        25 |         0.0 |             7 |
+| loading   |      98.41 |  x1.09 |    107.12 |        15.75 |        15 |         0.0 |             1 |
+
+Core coverage 95.3% (work done by the permanent team in normal hours)
+
+| department | workload h | headcount | from other depts | overtime h | flex h |
+|------------|-----------:|----------:|-----------------:|-----------:|-------:|
+| Bulky      |     247.62 |        36 |                0 |        0.0 |    0.0 |
+| Furniture  |     349.73 |        47 |                5 |      32.43 |    0.0 |
+| Home Goods |     320.11 |        45 |                2 |      10.28 |    0.0 |
 ```
 
 (Headcount can sit just under required FTE because faster workers carry more
 than one FTE of standard hours.)
+
+## Size the permanent team, then deploy it every day
+
+Nobody hires and releases warehouse staff day by day, and no agency will
+supply that. So the labour problem has two levels:
+
+1. **Strategic (monthly or quarterly): `sca size`.** How many permanent people
+   each department should have, how many of them to cross-train for another
+   department, and which weekdays to give rest days on. Every historical day
+   is a scenario the same team has to cover, using in this order: people in
+   their home department, cross-trained people moved from another department,
+   overtime, and a small flex (temp or agency) pool. A mixed-integer programme
+   picks the cheapest team that does it, and the last 28 days are held back
+   to test it on days it has not seen.
+2. **Daily: `sca plan`.** Puts the people who turned up into departments and
+   activities they are trained for, and only then adds overtime and flex hours.
+
+The headline number is **core coverage**: the share of the workload done by
+the permanent team in normal hours, without overtime or flex people.
+
+On the demo site (`sca generate && sca size --growth 5`):
+
+| option | core headcount | cross-trained | core coverage | days with work undone | weekly cost (core shifts) |
+|---|---:|---:|---:|---:|---:|
+| recommended | 136 | 12 | 93.9% | 0 | 903.7 |
+| same, no cross-training | 136 | 0 | 92.7% | 1 | 913.1 |
+| permanent staff only, sized for peaks | 185 | 0 | 100.0% | 0 | 1110.0 |
+| current roster (130, by department) | 130 | 17 | 89.3% | 12 | 933.2 |
+
+Tested on the 28 held-back days, the recommended team covered 93.0% of the
+work in normal hours with no day left undone.
+
+Staffing every day from permanent people (23% dearer here) means paying for idle people on
+quiet days; staffing for the average means a short day every week. The
+answer sits in between, and cross-training plus rest days on quiet weekdays
+move it further. All costs and limits are settings (`sca size --help`); the
+daily plan uses the same overtime and flex limits.
 
 ## Bring your own history
 
@@ -126,9 +171,9 @@ which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 
 | | over-staffed (person-days) | short-staffed (person-days) | days short |
 |---|---:|---:|---:|
-| shifts the site ran | 295.5 | 38.1 | 12 |
-| plan straight to the forecast | 87.6 | 53.3 | 15 |
-| plan with the default safety margin (cover 80% of days) | 225.2 | 12.9 | 4 |
+| shifts the site ran | 323.8 | 78.4 | 14 |
+| plan straight to the forecast | 153.0 | 104.5 | 14 |
+| plan with the default safety margin (cover 80% of days) | 414.6 | 20.0 | 5 |
 
 A forecast is a middle guess, so planning exactly to it leaves the floor short
 on roughly every other day. The **safety margin** lifts each activity's hours
@@ -234,7 +279,8 @@ Then ask things like:
 | `check_data` | Data | checks input files, flags missing columns and bad rows |
 | `estimate_standards` | Standards | minutes per unit by activity, department, SKU class (partial pooling) |
 | `forecast_volume` | Volume | units in and out for a date, with a 21-day backtest |
-| `plan_day` | Planning | workload hours and worker assignments (OR-Tools CP-SAT) |
+| `size_core_team` | Workforce | permanent headcount per department, cross-training, rest days, options compared |
+| `plan_day` | Planning | workload hours and worker assignments (OR-Tools CP-SAT), across departments, then overtime and flex |
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
@@ -274,6 +320,11 @@ Then ask things like:
   `(shift − breaks) × utilisation ÷ personal speed factor` hours. CP-SAT covers
   the workload with as few people as possible, only on activities they are
   trained for, preferring their primary activity.
+- **Core team**: a two-stage stochastic programme (OR-Tools with SCIP). Stage
+  one picks integer headcount per department, cross-training per department
+  pair and rest days per weekday; stage two covers each historical day with
+  moves, overtime and flex at their costs. Cross-trained people work at 85%
+  speed outside their home department, flex people at 75%.
 - **Synthetic truth**: the generator writes `hidden_true_standards.csv`, so you
   can grade the standards engine. On the demo it lands within about 3%.
 
@@ -302,6 +353,8 @@ sca generate --days 180   generate synthetic data only
 sca template [--out DIR]  write an example export, mapping and shifts template
 sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R.csv] [--volumes V.csv]
 sca backtest [--days 28]  compare the plan with the shifts you ran
+sca size [--growth 5] [--flex-max 15] [--overtime-max 0.15] [--shift-cost 120]
+                          permanent team per department, cross-training, rest days
 sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
@@ -329,6 +382,7 @@ pytest
 - [x] Import your own task history, with a validation report
 - [x] Backtest against the shifts you actually ran
 - [x] Pack layer so other domains can plug into the same server
+- [x] Permanent team sizing, cross-training and rest days; cross-department daily plan
 - [ ] Safety-margin setting tuned from the backtest
 - [x] Check a draft answer against the tool results (`check_answer`)
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)

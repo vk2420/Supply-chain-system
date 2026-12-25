@@ -48,23 +48,28 @@ Demo site, 28 days (2026-04-07 to 2026-05-04):
 
 | target coverage | over-staffed (person-days) | short-staffed (person-days) | days short | activity-days covered |
 |---|---:|---:|---:|---:|
-| none | 87.6 | 53.3 | 15 | 60.7% |
-| 0.5 | 111.3 | 44.8 | 14 | 67.1% |
-| 0.7 | 172.5 | 21.1 | 6 | 80.7% |
-| 0.75 | 197.7 | 16.4 | 6 | 84.3% |
-| **0.8 (default)** | **225.2** | **12.9** | **4** | **88.6%** |
-| 0.85 | 243.5 | 10.1 | 4 | 90.7% |
-| 0.9 | 264.3 | 8.0 | 4 | 93.6% |
-| 0.95 | 338.0 | 3.4 | 2 | 97.9% |
-| shifts the site ran | 295.5 | 38.1 | 12 | 77.9% |
+| none | 153.0 | 104.5 | 14 | 59.3% |
+| 0.5 | 169.7 | 92.1 | 13 | 61.4% |
+| 0.7 | 306.9 | 45.3 | 11 | 78.6% |
+| 0.75 | 356.3 | 28.8 | 5 | 85.7% |
+| **0.8 (default)** | **414.6** | **20.0** | **5** | **90.0%** |
+| 0.85 | 465.8 | 14.0 | 2 | 92.9% |
+| 0.9 | 562.8 | 6.0 | 2 | 95.0% |
+| 0.95 | 642.7 | 6.0 | 2 | 95.7% |
+| shifts the site ran | 323.8 | 78.4 | 14 | 69.3% |
 
-At the default of 0.8 the plan beats the shifts the site ran on all three
-numbers: 24% fewer surplus person-days, a third of the short person-days and 4
-short days instead of 12. On two other synthetic sites (seeds 4 and 11) 0.8
-also beat the site's own staffing on both surplus and short person-days.
+The demo departments swing independently from day to day (a container lands
+in Bulky, a promotion runs in Home Goods), so a site-level forecast misses by
+more and every step of margin costs real surplus. At 0.7 the plan beats the
+shifts the site ran on all three numbers (307 vs 324 surplus person-days, 45
+vs 78 short, 11 vs 14 short days). The default 0.8 cuts short person-days to a
+quarter and short days from 14 to 5, but pays about 28% more surplus than the
+site did. That is why the margin works best with the core team plan
+(`sca size`): swings between departments are better met by moving
+cross-trained people than by adding a margin everywhere.
 
 Each step up costs more surplus for less shortage, and the price rises fast:
-going from 0.9 to 0.95 buys 4.6 fewer short person-days for 74 more surplus
+going from 0.85 to 0.9 buys 8 fewer short person-days for 97 more surplus
 ones. That curve is the honest answer to "how safe do you want to be?", and it
 is a business decision, not a modelling one.
 
