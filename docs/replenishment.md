@@ -160,6 +160,8 @@ A generic CSV needs `date`, `item`, `qty`, and optionally `location` and
 `unit_cost`. Other headers: pass `--mapping mapping.json` with
 `{"columns": {"date": "Order Date", "item": "SKU", "location": "DC", "qty": "Units"}}`.
 For an order proposal, `--stock stock.csv` with `item, location, on_hand, on_order`.
+Items with missing, blank, negative or duplicate stock get no order and are listed as warnings. If your export
+leaves out items with no stock, add `--missing-stock-is-zero`.
 
 Outputs in the workspace (`~/.supply-chain-agents` or `SCA_HOME`):
 `inventory_backtest.md`, `inventory_backtest_series.csv`,

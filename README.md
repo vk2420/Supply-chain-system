@@ -9,12 +9,13 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.4). Two packs: warehouse labour (runs end to end on a
+> Status: early (v0.6). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, backtests against the shifts
 > you ran, sizes the permanent team per department and deploys it across
-> departments day by day) and inventory replenishment (min-max, (s,Q), (R,S),
-> EOQ, fill-rate safety stock, trained and tested on public Kaggle sales data).
-> No company data is included in this repository.
+> departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
+> EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
+> data), and quick commerce (lost sales to stockouts, forecast, SKU calls,
+> tested on FreshRetailNet-50K). No company data is included in this repository.
 
 ## Why
 
@@ -31,27 +32,44 @@ You need [uv](https://docs.astral.sh/uv/) (or pipx).
 
 ```bash
 uv tool install git+https://github.com/vk2420/Supply-chain-system
-sca demo
+sca brief --demo
 ```
 
+`sca brief --demo` builds a fictional warehouse and a fictional snack brand and
+prints a one-page **daily brief**: tomorrow's headcount per activity, today's
+reorders and the dark-store SKUs that keep running out, each line with the
+numbers that produced it:
+
+```
+- People: 128 on shift for 2026-05-05 (planned to cover 80% of days), 2 spare.
+- Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
+- Stockout risks: 422 store-SKUs ran out on 2+ of the last 7 days; 1,046 units (5% of demand) lost this week.
+
+| picking | 40 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
+            x1.09 safety margin -> 289 h / 6.8 h per person; 15 borrowed from another activity; 16 h overtime |
+```
+
+See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
 `sca demo` builds a fictional warehouse called **DC-01** (three departments:
 Furniture, Home Goods, Bulky; 130 workers; 120 days of history) and plans the
 next day:
 
 ```
-| activity  | workload h | required FTE | headcount | shortfall h | cross-trained |
-|-----------|-----------:|-------------:|----------:|------------:|--------------:|
-| receiving |     109.02 |        16.03 |        16 |         0.0 |             2 |
-| putaway   |     199.22 |         29.3 |        30 |         0.0 |            11 |
-| picking   |     265.35 |        39.01 |        39 |         0.0 |            13 |
-| packing   |     166.58 |         24.5 |        24 |         0.0 |             6 |
-| loading   |      98.41 |        14.47 |        15 |         0.0 |             0 |
+| activity  | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |
+|-----------|-----------:|-------:|----------:|-------------:|----------:|------------:|--------------:|
+| receiving |     109.02 |  x1.11 |    120.52 |        17.72 |        18 |         0.0 |             0 |
+| putaway   |     199.22 |  x1.11 |    220.26 |        32.39 |        31 |         0.0 |            12 |
+| picking   |     265.35 |  x1.09 |    288.65 |        42.44 |        39 |         0.0 |            14 |
+| packing   |     166.58 |  x1.09 |    180.91 |         26.6 |        25 |         0.0 |             7 |
+| loading   |      98.41 |  x1.09 |    107.12 |        15.75 |        15 |         0.0 |             1 |
+
+Core coverage 95.3% (work done by the permanent team in normal hours)
 
 | department | workload h | headcount | from other depts | overtime h | flex h |
 |------------|-----------:|----------:|-----------------:|-----------:|-------:|
-| Bulky      |     226.26 |        32 |                0 |        0.0 |    0.0 |
-| Furniture  |     319.67 |        49 |                7 |        0.0 |    0.0 |
-| Home Goods |     292.65 |        43 |                2 |        0.0 |    0.0 |
+| Bulky      |     247.62 |        36 |                0 |        0.0 |    0.0 |
+| Furniture  |     349.73 |        47 |                5 |      32.43 |    0.0 |
+| Home Goods |     320.11 |        45 |                2 |      10.28 |    0.0 |
 ```
 
 (Headcount can sit just under required FTE because faster workers carry more
@@ -129,14 +147,19 @@ three headcounts per activity: what it would have planned, what the work that
 actually arrived needed at standard pace, and what you ran. On the demo site,
 which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 
-| | over-staffed (person-days) | short-staffed (person-days) |
-|---|---:|---:|
-| shifts the site ran | 323.8 | 78.4 |
-| this planner | 153.0 | 104.5 |
+| | over-staffed (person-days) | short-staffed (person-days) | days short |
+|---|---:|---:|---:|
+| shifts the site ran | 323.8 | 78.4 | 14 |
+| plan straight to the forecast | 153.0 | 104.5 | 14 |
+| plan with the default safety margin (cover 80% of days) | 414.6 | 20.0 | 5 |
 
-Far less over-staffing, but more short days, because the plan has no safety
-margin yet. That trade-off is exactly what a backtest on your own data should
-show you before you trust it.
+A forecast is a middle guess, so planning exactly to it leaves the floor short
+on roughly every other day. The **safety margin** lifts each activity's hours
+by the forecast miss that a chosen share of recent days stayed under, like
+safety stock for people. One knob, `target_coverage`; `sca backtest --sweep`
+prints the whole trade-off so you can pick it on your own data, and
+`sca margin set --short-cost 3 --over-cost 1` picks it from what a short and a
+surplus person-day cost you. Details in [docs/safety-margin.md](docs/safety-margin.md).
 
 ## Inventory replenishment
 
@@ -169,6 +192,28 @@ On the retail data it hits whatever target it is given on the unseen year:
 95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%, with 57 to
 64% less stock than the rule of thumb.
 
+## Quick commerce
+
+For brands selling through dark stores (Blinkit, Zepto, Swiggy Instamart and
+the like): how many sales stockouts cost you, what demand really was, a
+forecast per SKU and store, and a keep / fix / cut / grow call per SKU with the
+numbers behind it.
+
+```bash
+sca qcom demo                       # fictional snack brand, no data or keys needed
+sca qcom analyse sales.csv          # date, store, product, units (+ oos_hours, discount, ...)
+```
+
+Tested on [FreshRetailNet-50K](https://arxiv.org/abs/2505.16319) (50,000 SKU ×
+store series, 898 front warehouses, hourly stock status; files not included).
+See [docs/quick-commerce.md](docs/quick-commerce.md) for the method and all
+results.
+
+| check | sales taken as demand | this pack |
+|---|---|---|
+| 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
+| forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
+
 ## Use it from Claude (MCP)
 
 Add this to your Claude Desktop config (`claude_desktop_config.json`), or the
@@ -189,6 +234,8 @@ For Claude Code: `claude mcp add supply-chain-agents -- uvx --from git+https://g
 
 Then ask things like:
 
+- "Give me today's brief." (or "...on demo data")
+- "Show me the safety margin trade-off, then set it so a short day counts 3x a surplus one."
 - "Generate the demo warehouse and plan tomorrow."
 - "Import ~/exports/tasks_q3.csv with my mapping and tell me what was dropped."
 - "Backtest the last 4 weeks against the shifts we ran."
@@ -215,9 +262,17 @@ Then ask things like:
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
+| `safety_margin_tradeoff` | Backtest | over vs short staffing at several safety margins |
+| `set_safety_margin` | Planning | target share of days covered, or from the cost of short vs surplus |
+| `daily_brief` | Coordinator | headcount, reorders and stockout risks in one page, each with its reason |
 | `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
 | `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
 | `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
+| `qcom_demo` | Quick commerce | the whole pack on a fictional brand, graded against hidden demand |
+| `qcom_analyse` | Quick commerce | lost sales, availability, forecast backtest and SKU calls, with receipts |
+| `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
+| `check_answer` | all packs | finds numbers, dates and ids in a draft answer that no tool returned, or that belong to another item |
+| `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
 
 ## How it works
 
@@ -262,7 +317,7 @@ your MCP client sends tool output to its own model.
 ## Domain packs
 
 The MCP server loads tools from **packs**. Warehouse labour is the first one,
-inventory replenishment the second.
+inventory replenishment the second, quick commerce the third.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -282,6 +337,8 @@ sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
+sca qcom demo             quick commerce on a fictional snack brand
+sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
 sca mcp                   start the MCP server (stdio)
 ```
 
@@ -305,6 +362,7 @@ pytest
 - [x] Pack layer so other domains can plug into the same server
 - [x] Permanent team sizing, cross-training and rest days; cross-department daily plan
 - [ ] Safety-margin setting tuned from the backtest
+- [x] Check a draft answer against the tool results (`check_answer`)
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

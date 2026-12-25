@@ -354,16 +354,22 @@ def report(res: dict) -> str:
 def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
                assumptions: planner.ShiftAssumptions | None = None, policy: WorkforcePolicy | None = None,
                absent: list[str] | None = None, flows: dict[str, str] | None = None,
-               time_limit_s: float = 8.0) -> dict:
-    """Put the core team that turned up where the work is, then add overtime and flex hours."""
+               time_limit_s: float = 8.0, uplift: dict[str, float] | None = None) -> dict:
+    """Put the core team that turned up where the work is, then add overtime and flex hours.
+
+    uplift: {activity: factor} safety margin on forecast hours (see margin.py), as in planner.plan_day.
+    """
     a_ = assumptions or planner.ShiftAssumptions()
     p = policy or WorkforcePolicy()
     flows = flows or workspace.DEFAULT_FLOWS
     ph = a_.productive_hours
+    uplift = uplift or {}
     wl = planner.workload(fc, standards, flows)
-    need = wl.groupby(["department", "activity"])["hours"].sum().to_dict()
+    forecast_h = wl.groupby("activity")["hours"].sum().to_dict()
+    need = {(d, a): h * uplift.get(a, 1.0)
+            for (d, a), h in wl.groupby(["department", "activity"])["hours"].sum().items()}
     home, deps = roster_departments(roster)
-    absent = set(absent or [])
+    absent = set(absent or []) & set(roster["worker_id"].astype(str))  # unknown ids are reported upstream
     workers = roster[~roster["worker_id"].isin(absent)].reset_index(drop=True)
 
     scale = 100
@@ -425,6 +431,8 @@ def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
     summary = (cdf.groupby("activity")[["workload_hours", "required_fte", "headcount", "capacity_hours",
                                         "overtime_hours", "flex_hours", "shortfall_hours", "cross_trained_moves"]]
                .sum().reindex(order).round(2).reset_index())
+    summary.insert(1, "forecast_hours", summary["activity"].map(forecast_h).round(2))
+    summary.insert(2, "margin_uplift", summary["activity"].map(lambda a: uplift.get(a, 1.0)))
     total = float(cdf["workload_hours"].sum())
     extra = float(cdf["overtime_hours"].sum() + cdf["flex_hours"].sum() + cdf["shortfall_hours"].sum())
     spare = workers[~workers["worker_id"].isin(adf["worker_id"])]["worker_id"].tolist()

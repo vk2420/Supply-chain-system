@@ -50,7 +50,7 @@ def run_backtest(sales_file: str, fmt: str = "auto", mapping_file: str | None = 
 
 
 def run_plan(sales_file: str, stock_file: str | None = None, fmt: str = "auto", mapping_file: str | None = None,
-             start: str | None = None, end: str | None = None, **cfg) -> dict:
+             start: str | None = None, end: str | None = None, missing_stock_is_zero: bool = False, **cfg) -> dict:
     m, fmt = _load(sales_file, fmt, mapping_file, start, end)
     if "lost_sales" not in cfg or cfg["lost_sales"] is None:
         cfg["lost_sales"] = fmt != "product-demand"
@@ -67,7 +67,8 @@ def run_plan(sales_file: str, stock_file: str | None = None, fmt: str = "auto", 
            "files": [str(workspace.save(params, "replenishment_params.csv"))], "warnings": warnings}
     if stock_file:
         stock = pd.read_csv(stock_file, dtype={"item": str, "location": str})
-        orders = inventory_sim.propose_orders(params, stock, c)
+        orders = inventory_sim.propose_orders(params, stock, c, missing_stock_is_zero)
+        warnings += orders.attrs["warnings"]
         out["files"].append(str(workspace.save(orders, "order_proposal.csv")))
         out["orders"] = int(len(orders))
         out["order_units"] = float(orders["order_qty"].sum())
@@ -96,15 +97,20 @@ def backtest_replenishment(sales_file: str, fill_rate: float = 0.95, lead_time: 
 def plan_replenishment(sales_file: str, stock_file: str | None = None, fill_rate: float = 0.95,
                        lead_time: int = 7, review_period: int = 7, unit_cost: float = 10.0,
                        order_cost: float = 20.0, holding_rate: float = 0.25, pack_size: float = 1.0,
-                       moq: float = 0.0, file_format: str = "auto", mapping_file: str | None = None) -> dict:
+                       moq: float = 0.0, file_format: str = "auto", mapping_file: str | None = None,
+                       missing_stock_is_zero: bool = False) -> dict:
     """Min, max, safety stock and EOQ per SKU and location as of the last sales day.
 
     With stock_file (item, location, on_hand, on_order) it also proposes orders for every
     SKU at or below its min. Writes replenishment_params.csv and order_proposal.csv.
+    SKUs with missing, blank, negative or duplicate stock get no order and are listed in
+    warnings: show those to the user. Set missing_stock_is_zero only if the user confirms
+    that their export leaves out items with no stock.
     """
     return run_plan(sales_file, stock_file, file_format, mapping_file, fill_rate=fill_rate,
                     lead_time=lead_time, review_period=review_period, unit_cost=unit_cost,
-                    order_cost=order_cost, holding_rate=holding_rate, pack_size=pack_size, moq=moq)
+                    order_cost=order_cost, holding_rate=holding_rate, pack_size=pack_size, moq=moq,
+                    missing_stock_is_zero=missing_stock_is_zero)
 
 
 def single_sku_policy(daily_demand: float, demand_sd: float, lead_time: float, fill_rate: float = 0.95,
