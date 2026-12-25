@@ -1,4 +1,8 @@
-# Cost to serve
+# Cost to serve (experimental)
+
+**Do not act on a single order's cost.** The method is not proven on real
+delivery costs, and on real parcel charges it was about 50% off per order. See
+the two tests below.
 
 What does each order really cost, and which orders lose money? Businesses
 differ in how they work, so the pack asks first and calculates second.
@@ -80,10 +84,28 @@ the true average, which is the best a flat cost can do.
 Counting assembly time in the van's share matters: with every drop counted
 equally, the error on seed 5 was 34%.
 
+## Test: real parcel freight charges
+
+On 32,156 test orders from the public
+[Olist dataset](https://huggingface.co/datasets/aviahYadler/Olist_Ecommerce_Dataset)
+(files not included), delivery cost was compared with the freight charged per order:
+
+| method | error per order |
+|---|---:|
+| this engine | about 50% |
+| a price table by weight and route | 32% |
+
+Error is the total absolute miss divided by the total charged. The pack has one
+courier price per parcel, with no weight or distance, so a table that has both
+does better. Read this as not proven rather than wrong: Olist records what the
+customer was charged, not what delivery cost. The rest of the engine (warehouse
+work, storage, van and truck sharing) has no real-data test at all.
+
 ## What it does not do well
 
-- **It is tested on made-up data only.** The demo company follows the same
-  kind of rules as the engine, so real data will be harder.
+- **Courier prices ignore weight and distance.** See the Olist test.
+- **Van and truck sharing is tested on made-up data only.** The demo company
+  follows the same kind of rules as the engine, so real data will be harder.
 - **Single orders are estimates.** At about 15% error, one in four losing orders
   is missed on seed 5. Trust averages by product and area before single orders.
 - **It explains about 84% of the demo's warehouse wages.** The rest is paid time

@@ -20,7 +20,8 @@ from .cost_setup import FILE, SetupProfile, describe
 from .packs import Pack
 
 INSTRUCTIONS = (
-    "Cost to serve: what each order really costs, and which orders lose money. Start with cost_setup_next and ask "
+    "Cost to serve (experimental): an estimate of what each order costs, and which orders may lose money. Always pass "
+    "on the status line of the result, and do not recommend action on a single order from its cost alone. Start with cost_setup_next and ask "
     "the user the question it returns, one at a time, in plain words. If their reply is vague, say which allowed "
     "answer you think it means and wait for them to confirm before calling cost_setup_answer. Never answer a setup "
     "question for the user and never suggest a rate as if it were theirs; 'unknown' is a valid answer. When setup is "
@@ -125,7 +126,7 @@ def cost_setup_review() -> dict:
 def cost_to_serve(orders_file: str, products_file: str, mapping_file: str | None = None,
                   use_example_rates: bool = False, use_labour_standards: bool = False,
                   transport_bill: float | None = None, warehouse_bill: float | None = None) -> dict:
-    """What each order costs, by the saved setup: orders that lose money, cost by step, product, area and store.
+    """Experimental. What each order costs, by the saved setup: orders that lose money, cost by step, product, area and store.
 
     orders_file: CSV with order_id, date, product, units (optional destination, route_id, store, area, revenue).
     products_file: CSV with product and any of unit_cost, units_per_pallet, days_in_stock, two_person, assembly_minutes.

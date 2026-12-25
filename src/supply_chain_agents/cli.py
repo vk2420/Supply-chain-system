@@ -342,7 +342,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_qcom)
 
-    c = sub.add_parser("cost", help="cost to serve: what each order really costs, and which orders lose money")
+    c = sub.add_parser("cost", help="cost to serve (experimental): what each order really costs, and which orders lose money")
     csub = c.add_subparsers(dest="cost_cmd", required=True)
     s = csub.add_parser("demo", help="run on a fictional company with known true costs")
     s.add_argument("--days", type=int, default=30)

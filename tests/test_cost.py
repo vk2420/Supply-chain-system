@@ -212,6 +212,11 @@ def test_demo_beats_one_flat_cost(seed):
     assert g["door_order_error_pct"]["engine"] < 20 < 45 < g["door_order_error_pct"]["one_flat_cost"]
 
 
+def test_every_result_says_it_is_experimental():
+    out = cost_pack.run_demo(days=3)
+    assert out["summary"]["status"].startswith("Experimental") and "> Experimental" in out["report_markdown"]
+
+
 def test_same_answers_same_result():
     a, b = (cost_engine.summary(cost_demo.run(days=5)["result"]) for _ in range(2))
     assert a == b

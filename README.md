@@ -16,7 +16,7 @@ deterministic engine you can read and test.
 > EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
 > data), quick commerce (lost sales to stockouts, forecast, SKU calls,
 > tested on FreshRetailNet-50K), and cost to serve (what each order costs,
-> tested on a synthetic company only). No company data is included in this repository.
+> experimental, not proven on real costs). No company data is included in this repository.
 
 ## Why
 
@@ -43,7 +43,7 @@ any MCP client.
 | Labour: core team sizing | How many permanent people per department, and whom to cross-train? | available (`sca size`) |
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
 | Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | available (`sca qcom`) |
-| Cost to serve | What does each order really cost, and which ones lose money? | available (`sca cost`), tested on synthetic data only |
+| Cost to serve | What does each order really cost, and which ones lose money? | experimental (`sca cost`), do not rely on single-order costs |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
 
 **Try it in 60 seconds:** run the two commands under [Install](#install-one-time).
@@ -238,7 +238,7 @@ results.
 | 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
 | forecast on an unseen week, 350,000 series-days | 36.1% WAPE (last 7 days' mean) | 32.8% WAPE |
 
-## Cost to serve
+## Cost to serve (experimental)
 
 What an order costs across warehouse work, stock and delivery, to the
 customer's door, to stores, or a mix that varies by product:
@@ -252,7 +252,9 @@ sca cost run orders.csv products.csv   # then costs every order your way
 Two-person delivery and assembly at home are included. If you do not know a
 rate, the cost is listed as missing instead of guessed. On the fictional
 company, the average error on a door order is 15%, against 52% for one flat cost
-per order. It has not been tested on real data yet. Method and limits:
+per order. On real parcel freight charges (Olist) it was about 50% per order,
+worse than a price table by weight and route (32%). Do not act on a single
+order's cost. Method, tests and limits:
 [docs/cost-to-serve.md](docs/cost-to-serve.md).
 
 ## Use it from Claude (MCP)
@@ -417,7 +419,7 @@ pytest
 - [ ] Safety-margin setting tuned from the backtest
 - [x] Check a draft answer against the tool results (`check_answer`)
 - [x] Cost to serve per order, set up by questions
-- [ ] Cost to serve: real-data test, what-if comparisons, then route planning
+- [ ] Cost to serve: courier prices by weight and distance, a test on real delivery costs, what-if comparisons, then route planning
 - [ ] Shift-level and hourly plans (arrival curves, cut-off times)
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline

@@ -66,6 +66,8 @@ PRODUCTS = Schema("products", [
     Field("sku_class", required=False, description="only to look up labour standards", example="small"),
 ], key=["product"])
 
+EXPERIMENTAL = ("Experimental. Use averages by product or area as a guide, and do not act on a single order's cost: "
+                "on real parcel freight charges the error was about 50% per order.")
 YES, NO = {"yes", "y", "true", "1", "1.0"}, {"no", "n", "false", "0", "0.0"}
 
 
@@ -449,6 +451,7 @@ def summary(r: dict) -> dict:
     verdicts = orders["verdict"].value_counts().to_dict()
     losing = orders[orders["verdict"] == "loses"]
     return {
+        "status": EXPERIMENTAL,
         "currency": r["profile"].get("currency") or "money units",
         "goal": r["profile"].get("goal"),
         "orders": int(len(orders)), "units": round(float(lines["units"].sum()), 1),
@@ -475,7 +478,7 @@ def _table(head: list[str], rows: list[list]) -> list[str]:
 def report_markdown(r: dict, title: str = "Cost to serve") -> str:
     s, cur = summary(r), None
     cur = s["currency"]
-    out = [f"# {title}", ""]
+    out = [f"# {title}", "", f"> {EXPERIMENTAL}", ""]
     floor = "At least " if s["total_is_a_floor"] else ""
     out.append(f"**{floor}{s['cost_per_order']:,.2f} {cur} per order**, {s['total_cost']:,.0f} in total over "
                f"{s['orders']:,} orders.")
