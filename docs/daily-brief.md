@@ -15,7 +15,7 @@ Or from Claude: "Give me today's brief" calls the `daily_brief` tool.
 |---|---|---|---|
 | 1. People | how many people per activity tomorrow? | labour pack: forecast × standards × safety margin → CP-SAT | `volumes.csv`, `task_log.csv`, `roster.csv` (from `sca import`) |
 | 2. Reorders | what do I order today, and how much? | inventory pack: min-max on **recovered** demand | the quick commerce sales file + a stock file (item, location, on_hand, on_order) |
-| 3. Stockout risks | which dark-store SKUs keep running out? | quick commerce pack: demand recovery | daily sales per store and SKU with `oos_hours` |
+| 3. Stockout risks | which dark-store SKUs will run out tomorrow? | quick commerce pack: demand recovery | daily sales per store and SKU with `oos_hours` |
 
 Unknown stock is not zero stock: a SKU that is missing from the stock file, or has a blank, negative or duplicate
 row, gets no order and is named under **Check before you act**, together with data problems and absent ids that
@@ -36,10 +36,14 @@ is just `sca brief`.
   the demand lost while the shelf was empty**, so a SKU that sold little
   because it ran out is not under-ordered again. Ordering on raw sales is the
   quiet loop that keeps fast sellers short.
-- **Stockout risks.** On a day a store runs out, units sold equal what was put
-  on the shelf, so the median of those days is the refill the store actually
-  gets. The brief compares it with the demand reached on 1 day in 10 and
-  suggests the refill that closes the gap.
+- **Stockout risks.** The 5% of store x SKU pairs most likely to lose sales
+  tomorrow, ranked by the chance they run out (from the site's own last 28
+  days) times the units they lose if they do. On open dark-store data, 73% of
+  listed pairs ran out the next day, against 49% for any pair (see
+  [quick-commerce.md](quick-commerce.md)). For each one: on a day a store runs
+  out, units sold equal what was put on the shelf, so the median of those days
+  is the refill the store actually gets. The brief compares it with the demand
+  reached on 1 day in 10 and suggests the refill that closes the gap.
 
 ## What we took from Blinkit and Walmart
 

@@ -61,13 +61,13 @@ sca brief --demo
 
 `sca brief --demo` builds a fictional warehouse and a fictional snack brand and
 prints a one-page **daily brief**: tomorrow's headcount per activity, today's
-reorders and the dark-store SKUs that keep running out, each line with the
+reorders and the dark-store SKUs most likely to run out tomorrow, each line with the
 numbers that produced it:
 
 ```
 - People: 128 on shift for 2026-05-05 (planned to cover 80% of days), 2 spare.
 - Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
-- Stockout risks: 422 store-SKUs ran out on 2+ of the last 7 days; 1,046 units (5% of demand) lost this week.
+- Stockout risks: 52 store-SKUs most likely to lose sales tomorrow (top 5%); 1,046 units (5% of demand) lost this week.
 
 | picking | 40 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
             x1.09 safety margin -> 289 h / 6.8 h per person; 15 borrowed from another activity; 16 h overtime |
@@ -230,9 +230,10 @@ On the retail data it hits whatever target it is given on the unseen year:
 ## Quick commerce
 
 For brands selling through dark stores (Blinkit, Zepto, Swiggy Instamart and
-the like): how many sales stockouts cost you, what demand really was, a
-forecast per SKU and store, and a keep / fix / cut / grow call per SKU with the
-numbers behind it.
+the like): how many sales stockouts cost you, what demand really was, the
+store x SKU pairs most likely to run out tomorrow, a forecast per store, and a
+keep / fix / grow call per SKU with the numbers behind it. There is no cut call:
+on open data most SKUs it flagged grew the next month.
 
 ```bash
 sca qcom demo                       # fictional snack brand, no data or keys needed
@@ -247,8 +248,9 @@ results.
 | check | sales taken as demand | this pack |
 |---|---|---|
 | 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
-| next day's sales per SKU and store, 350,000 series-days | 34.6% WAPE (last 7 days' mean) | 32.7% WAPE |
-| next day's sales per store, all SKUs | 13.4% WAPE | 8.9% WAPE |
+| next day's sales per store, all SKUs, one day ahead | 13.4% WAPE (last 7 days' mean) | 8.6% WAPE |
+| next day's sales per SKU and store | 34.6% WAPE | 32.3% WAPE (boosted trees reached 30.5% in an independent check); per store 8.6% vs 13.4%, so plan on store totals |
+| stockout risk list, 5% of pairs: ran out next day / share of lost units caught | 69% / 20% (ran out yesterday, biggest sellers first) | 73% / 20% |
 
 ## Cost to serve (experimental)
 

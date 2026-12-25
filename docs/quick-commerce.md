@@ -1,15 +1,19 @@
 # Quick commerce
 
 The third pack is for brand founders who sell through dark stores: Blinkit,
-Zepto, Swiggy Instamart and similar apps. It answers four questions from your
+Zepto, Swiggy Instamart and similar apps. It answers five questions from your
 own sales history:
 
 1. **Where am I losing sales to stockouts?** This is measured in units, per SKU, dark store and city.
 2. **What is my real demand?** Sales on a day the shelf ran empty understate
    it, so the pack estimates what would have sold.
-3. **How much will each store sell next week?** Every series gets a forecast, backtested on a week it never saw.
-4. **Which SKUs earn their place?** Each SKU gets a call (keep, fix availability, cut or review,
-   grow, check promo dependence, fix price) with the numbers behind it.
+3. **Which store x SKU pairs will lose sales tomorrow?** A short list, the 5% most
+   likely, best first, with a refill suggestion.
+4. **How much will each store sell tomorrow?** One day ahead, backtested day by day
+   on a week it never saw, against a simple manager's rule.
+5. **Which SKUs need attention?** Each SKU gets a call (keep, fix availability,
+   grow, check promo dependence, fix price) with the numbers behind it. There is
+   no cut call: see [why](#why-there-is-no-cut-call).
 
 ```bash
 sca qcom demo                                   # fictional snack brand, no data needed
@@ -62,10 +66,21 @@ fast days are the ones that run out, so a clean-day average understates demand.
 listed); stockout days; lost units and lost share, rolled up by SKU, dark store,
 city and category.
 
+**Stockout risk list.** For every store x SKU pair:
+
+```
+score = P(runs out tomorrow) x mean demand of the last 7 days x (1 - in-stock share of the last 7 days)
+```
+
+P comes from the site's own last 28 days: of the pairs that ran out on k of the
+previous 7 days, and did or did not run out yesterday, the share that ran out
+the next day. The list is the top 5% of listed pairs by score.
+
 **Forecast.** level × weekday factor × discount^exponent × holiday factor. The
 weekday factors, discount exponent and holiday factor are pooled by category.
-The level is the deseasonalised mean of recovered demand over the last 7, 14 or
-28 days, picked on a validation week before the test week.
+The level is the deseasonalised mean of the last 7, 14 or 28 days, picked on a
+validation week before the test week. Fitted on sales it forecasts sales; fitted
+on recovered demand it gives what to stock for.
 
 **SKU scorecard.** ABC on demand value (80/15/5), XYZ on the CV of daily demand
 (0.5/1.0), units per store-day, in-stock rate, lost share, trend (second half
@@ -76,10 +91,9 @@ The rules, first match wins:
 |---|---|
 | fix price or cut | margin after commission ≤ 0 |
 | fix availability | class A or B and ≥ 8% of demand lost |
-| cut or review | class C, bottom 20% on units per store-day, not growing |
 | grow | class A, in stock ≥ 95% of selling hours, demand up ≥ 10% |
 | check promo dependence | ≥ 60% of units sold on discount |
-| keep | everything else |
+| keep | everything else; the slowest 20% by units per store-day are marked `slowest_20pct`, as information only |
 
 ## Results on open data
 
@@ -114,37 +128,75 @@ units hidden), and asked the pack to recover the day:
 | sales as they were (censored) | 26.8% | −26.8% |
 | **recovered demand** | **16.4%** | **−0.2%** |
 
-**Forecast, tested on the eval week (never seen).** Demand cannot be scored
-against sales on days the shelf ran empty, so the main score compares expected
-sales with actual sales on all 350,000 listed series-days. Expected sales are
-the demand forecast × the in-stock share seen that day.
+**Stockout risk list, tested day by day on the eval week.** Each day's list
+was built from the days before it, then checked against what happened that
+day. On any given day about half of all store x SKU pairs run out, so a list
+of everything that ran out recently is no help. The old list held 81% of all
+pairs, and 54% of them ran out the next day, against 49% for any pair. The new
+list is the top 5%:
 
-| forecast | WAPE | bias |
+| list, 5% of pairs (about 2,500 a day) | ran out next day | share of next day's lost units |
 |---|---:|---:|
-| mean of last 7 days of sales | 36.1% | +0.3% |
-| model fitted on sales | 33.7% | −1.8% |
-| **model fitted on recovered demand** | **32.8%** | +2.9% |
+| **risk list** | **73%** | **20%** |
+| manager's rule: ran out yesterday, biggest sellers first | 69% | 20% |
+| any pair at random | 49% | 5% |
 
-This table flatters the pack: the in-stock share of the test day is not known in advance, and
-the baseline was not given it. Forecasting one day ahead with only what was known the day
-before (stock share = the last 7 days' average):
+Each pair on the list loses about four times as many units as an average pair.
+The list beats the manager's rule on how often it is right, but it catches the
+same share of lost units. A careful manager who sorts yesterday's stockouts by
+sales would do nearly as well. What the pack adds is the ranking done for every
+store every day, the chance per pair, and a refill size.
 
-| forecast, one day ahead | per SKU and store | per store, all SKUs |
-|---|---:|---:|
-| mean of last 7 days of sales | 34.6% | 13.4% |
-| model fitted on sales | 32.3% | 8.6% |
-| model fitted on recovered demand | 32.7% | 8.9% |
+**Forecast, one day ahead, tested on the eval week (never seen).** Each day was
+forecast from the days before it only. That day's planned discount and holiday
+flag were known, but its stock level was not:
 
-So the gain is small per SKU and useful per store, and recovering lost demand does not improve
-the sales forecast itself. Its use is in deciding how much to stock.
+| forecast | per SKU and store | bias | per store, all SKUs |
+|---|---:|---:|---:|
+| mean of last 7 days of sales | 34.6% | +0.2% | 13.4% |
+| **model fitted on sales** | **32.3%** | −1.1% | **8.6%** |
+| recovered demand × last 7 days' in-stock share | 32.7% | +1.9% | 8.9% |
 
-A warning about a tempting shortcut. Scoring only the 206,562 fully stocked
-days makes the recovered-demand forecast look worst (34.0%, bias +16%). Those
-days are selected for being slow, because fast days run out. A planner judged
-that way learns to under-stock.
+Per store the model cuts the error by a third. Per SKU and store it gains only
+2 points, and there is room to do better: an independent check with a standard
+boosted-trees model, on the same inputs known in advance and trained only on
+days before the test week, reached 30.5%. Our simple model is not the best
+possible. Whatever the model, one SKU's next day in one store stays far noisier
+than a store total, so plan stock on several days of demand and staff on store
+totals. Use recovered demand to decide how much to stock, not to forecast sales.
 
-**SKU calls (865 SKUs):** keep 317, fix availability 288, check promo
-dependence 179, cut or review 81.
+An earlier draft of this page named a 30.0% "noise floor" (each series' own
+average over the test week). That average used each test day in its own
+forecast, so it was not a floor; leaving the day out gives 35.0%. The claim is
+withdrawn.
+
+An earlier version of this page claimed 32.8% against 36.1%. That forecast had
+been given the test day's actual stock level, which nobody knows in advance,
+and the claim is withdrawn.
+
+A warning about a tempting shortcut. Scoring only the fully stocked days makes
+the recovered-demand forecast look worst. Those days are selected for being
+slow, because fast days run out. A planner judged that way learns to under-stock.
+
+**SKU calls (865 SKUs):** keep 370, fix availability 288, check promo
+dependence 207.
+
+#### Why there is no cut call
+
+A cut call is only useful if the SKUs it flags stay slow. We tested six
+slow-seller rules on two origins, 1 May and 29 May 2024. Each rule saw only
+the days before its origin and was judged on the next 28 days
+([scripts/qcom_cut_rules.py](../scripts/qcom_cut_rules.py)). The rules looked
+at the bottom 20% or 10%, by sales or by recovered demand, over 28 days or all
+history, with or without an in-stock filter. Under every rule, 63 to 100% of
+the flagged SKUs grew the next month. Across all SKUs, only 49 to 55% grew. At
+best 59% of flagged SKUs were still among the slowest fifth a month later.
+
+With three months of history, the slow end of the range is mostly SKUs having
+a slow month. The old call told a founder to cut SKUs that were about to
+recover, so it is gone. The slowest 20% are still marked so you can look. A
+cut decision needs more history (at least two full seasons) and a test of
+whether a SKU stays slow, and that can be added once such data is available.
 
 ### Synthetic snack brand (`sca qcom demo`)
 
