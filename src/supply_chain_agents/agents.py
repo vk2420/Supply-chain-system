@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import backtest, floor, forecast, importer, margin, planner, standards, workforce, workspace
+from . import backtest, calendars, floor, forecast, importer, margin, planner, standards, workforce, workspace
 
 
 @dataclass
@@ -72,6 +72,12 @@ class DataAgent:
                     suspects = forecast.History(df, workspace.calendar()).suspects()
                     info[fname]["suspect_days"] = suspects
                     warnings += forecast.suspect_messages(suspects)
+                    quiet = calendars.quiet_days(df, workspace.calendar())
+                    info[fname]["quiet_days_without_a_name"] = quiet
+                    if len(quiet) >= 5:
+                        warnings.append(f"{len(quiet)} days in the last year had under {calendars.QUIET:.0%} of the usual volume "
+                                        f"and no name in calendar.csv (latest {quiet[-1]['date']}). If they are holidays, "
+                                        "`sca calendar --country XX` names them and the forecast learns from them")
         ok = not warnings
         return AgentResult(self.name, "All input files look usable." if ok else
                            f"{len(warnings)} issue(s) found in the input files.", info, warnings)
@@ -193,7 +199,12 @@ class WorkforceAgent:
         std = (workspace.load("standards.csv") if workspace.path("standards.csv").exists()
                else standards.estimate_standards(workspace.load("task_log.csv")))
         roster = workspace.load("roster.csv") if workspace.path("roster.csv").exists() else None
-        need = workforce.department_need(workspace.load("volumes.csv"), std, workspace.activity_flows(),
+        volumes = workspace.load("volumes.csv")
+        # a tenfold typing error on one day must not size the permanent team
+        hist = forecast.History(volumes, workspace.calendar())
+        suspects = hist.suspects(last_days=len(hist.days))
+        volumes = volumes[~volumes["date"].isin({s["date"] for s in suspects})]
+        need = workforce.department_need(volumes, std, workspace.activity_flows(),
                                          assumptions.productive_hours)
         res = workforce.size_core_team(need, policy, roster, holdout_days)
         workforce.save_policy(policy)
@@ -204,7 +215,8 @@ class WorkforceAgent:
         md = workforce.report(res)
         (workspace.home() / "workforce_report.md").write_text(md)
         rec = res["options"]["recommended"]
-        warnings = []
+        warnings = [f"{s['date']} left out of the sizing: {s['department']} {s['flow'].split('_')[0]} is {s['ratio']:g}x the usual "
+                    "for that weekday. If it is real, name the day in calendar.csv" for s in suspects]
         if res["holdout"] and res["holdout"]["days_with_unmet_work"]:
             warnings.append(f"On the {holdout_days} held-back days the team left work undone on "
                             f"{res['holdout']['days_with_unmet_work']} day(s); consider growth_pct or a bigger flex pool.")

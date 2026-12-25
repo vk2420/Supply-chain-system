@@ -6,6 +6,7 @@ What stops a wrong number reaching a supervisor, and what does not.
 |---|---|---|
 | Too few people for the work | the plan reports the shortfall in hours instead of squeezing the headcount | code, tested |
 | A day of volume more than 5x, or under a tenth of, the usual for that weekday | it is named in the warnings and left out of the forecast until `calendar.csv` confirms it | code, tested; smaller errors pass, and a site with very uneven orders gets false alarms |
+| Holidays nobody told the planner about | 5 or more quiet days with no name in the last year give a warning that points to `sca calendar` | code, tested; it cannot know why a day was quiet |
 | Weekday the site never works | nobody is planned, and the plan says why | code, tested; one-off closures need `calendar.csv` |
 | Unreadable or unmapped task export | the import is refused and earlier data is kept | code, tested |
 | Stock missing, blank, negative or listed twice | no order for that item; it is named in the warnings | code, tested |
@@ -36,5 +37,6 @@ The misses are wrong numbers that also appear elsewhere in the same row or resul
 - A wrong number passes if a tool returned the same value and the clause names no known item.
 - No live model is tested in CI. The tests run fixed right and wrong answers through the check. An evaluation of
   how often a real assistant calls it, and obeys it, is still to be built.
-- The staffing solver stops after 5 seconds, so a repeat run on the same data can differ slightly (on the demo site,
-  picking comes out as 39 or 40 people). Quote the plan you ran, not a re-run.
+- The same data gives the same staffing plan on every run (tested, also on a busy computer), but a different version
+  of the solver library may pick another plan that is equally good. On hard days the solver stops at a fixed amount of
+  work with a good plan, not a proven best one.

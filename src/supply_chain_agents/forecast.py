@@ -1,13 +1,14 @@
 """Volume forecast: day-of-week profile times recent level, on the days the site is open.
 
 Deliberately simple and explainable. Swap in a better model once you can show
-it beats this baseline in a backtest (see ``backtest``). Four rules sit around it:
+it beats this baseline in a backtest (see ``backtest``). Five rules sit around it:
 
 - Closed days get zero. A day is closed when calendar.csv says so, or when the site
   worked on fewer than a quarter of the same weekdays in the window (weeks with no work at all are not counted).
 - A department and SKU class with no orders on an open day counts as zero, not as missing.
 - Promotions and holidays named in calendar.csv get their own factor, learned from how
   past days with that name compared with ordinary days of the same weekday.
+- The last 2 weeks pull the forecast up or down only as far as that has helped lately.
 - A day far outside the usual for its weekday (a tenfold typing error) is reported and
   left out until calendar.csv confirms it.
 
@@ -27,6 +28,8 @@ FLOWS = ["inbound_units", "outbound_units"]
 HIGH, LOW = 5.0, 0.1      # times the usual same-weekday volume that count as suspect
 MIN_USUAL = 20            # below this many units a day, swings are normal
 SPAN = 56                 # days either side used to judge what is usual
+TREND_DAYS = 56           # days replayed to decide how far to follow the recent level
+TRUST = (0.0, 0.25, 0.5, 0.75, 1.0)
 DOW = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -84,13 +87,13 @@ class History:
         """How many days of history lie before `date`."""
         return int(np.clip((pd.Timestamp(date) - self.days[0]).days, 0, len(self.days)))
 
-    def suspects(self, n: int | None = None) -> list[dict]:
-        """Department-days in the last SPAN days before position n that are far from their weekday's usual."""
+    def suspects(self, n: int | None = None, last_days: int = SPAN + 1) -> list[dict]:
+        """Department-days in the last_days before position n that are far from their weekday's usual."""
         n = len(self.days) if n is None else n
         out = []
         for f in FLOWS:
             for dept, x in self.by_dept[f].items():
-                for i in range(max(0, n - SPAN - 1), n):
+                for i in range(max(0, n - last_days), n):
                     if x[i] <= 0 or self.confirmed[i]:
                         continue
                     near = np.arange(i % 7, n, 7)
@@ -128,6 +131,29 @@ class History:
         return out, days
 
 
+def trend_trust(total: np.ndarray, is_open: np.ndarray, last: int, weeks: int = 8) -> float:
+    """How far to follow the last 2 weeks, 0 (ignore them) to 1 (fully).
+
+    Replays the last TREND_DAYS days on the site total and keeps the strength with the smallest miss.
+    On steady sites 2 weeks of recent orders are mostly noise; on growing ones they are signal.
+    """
+    real, base, ratio = [], [], []
+    seen = total[is_open & (total > 0)]
+    is_open = is_open & (total <= HIGH * np.median(seen)) if len(seen) else is_open  # old typing errors
+    for i in range(max(0, last - TREND_DAYS + 1), last + 1):
+        past = np.arange(max(0, i - 7 * weeks), i)
+        past = past[is_open[past] & (total[past] > 0)]
+        same, near = past[(i - past) % 7 == 0], past[past >= i - 14]
+        if is_open[i] and total[i] > 0 and len(same) >= 4 and len(near):
+            real.append(total[i])
+            base.append(total[same].mean())
+            ratio.append(np.clip(total[near].mean() / total[past].mean(), 0.7, 1.3))
+    if len(real) < 14:
+        return 1.0
+    miss = [np.abs(np.array(base) * np.array(ratio) ** a - real).sum() for a in TRUST]
+    return TRUST[int(np.argmin(miss))]
+
+
 def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
              calendar: pd.DataFrame | None = None) -> pd.DataFrame:
     """Units per department and SKU class for one day. ``.attrs`` holds ``closed`` and ``notes``."""
@@ -159,6 +185,8 @@ def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
     wopen = win[h.open[win]]
     sopen = same[h.open[same]]
     recent = wopen[wopen > last - 14]
+    learn = np.arange(max(0, last - 7 * weeks - TREND_DAYS), last + 1)
+    learn = learn[h.open[learn]]
     bad = [] if closed else h.suspects(n)
     event = plan.get("event")
     for f in FLOWS:
@@ -170,9 +198,9 @@ def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
         for b in bad:
             if b["flow"] == f:
                 x[(pd.Timestamp(b["date"]) - h.days[0]).days, h.dept == b["department"]] = np.nan
-        for e in {e for e in h.event[wopen] if e}:   # bring event days back to an ordinary day first
+        for e in {e for e in h.event[learn] if e}:   # bring event days back to an ordinary day first
             k, _ = h.event_factors(e, f, n)
-            days = wopen[h.event[wopen] == e]
+            days = learn[h.event[learn] == e]
             x[days] = np.nan if k is None or (k < 0.05).any() else x[days] / k
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -182,8 +210,9 @@ def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
         if np.isnan(level).all():                    # every day in the window was an event or suspect
             level = h.units[f][wopen].mean(axis=0)
         day = np.where(np.isfinite(day), day, level)
-        # Recent level: last 2 weeks vs whole window, to catch a trend.
-        y = np.nan_to_num(day) * np.clip(np.where(np.isfinite(ratio), ratio, 1.0), 0.7, 1.3)
+        # Recent level: last 2 weeks vs whole window, to catch a trend, trusted as far as it has been right lately
+        trust = trend_trust(np.nansum(x, axis=1), h.open[:n], last, weeks)
+        y = np.nan_to_num(day) * np.clip(np.where(np.isfinite(ratio), ratio, 1.0), 0.7, 1.3) ** trust
         if event:
             k, days = h.event_factors(event, f, n)
             if k is not None:

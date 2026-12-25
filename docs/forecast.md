@@ -1,7 +1,7 @@
 # The volume forecast
 
 Average of the same weekday over the last 8 weeks, times the recent level (last 2 weeks against the
-window). Simple on purpose. Four rules sit around it:
+window). Simple on purpose. Five rules sit around it:
 
 1. **Closed days get zero.** From `calendar.csv`, or when the site worked on fewer than a quarter of
    the same weekdays in the window. Weeks with no work at all, such as a refit, are not counted.
@@ -14,28 +14,56 @@ window). Simple on purpose. Four rules sit around it:
 4. **Suspect days are left out.** More than 5x, or under a tenth of, the median same weekday within
    8 weeks, for a department and flow. The warning names the day and the numbers.
 
+5. **Recent swings are followed only where that has helped.** The planner replays the last 8 weeks with
+   the 2-week level at strength 0, 25, 50, 75 and 100% and keeps the best. On a growing site recent orders are
+   signal. On a steady, uneven one they are mostly noise, and chasing them made the forecast worse.
+
 Only days before the planned day are used.
 
-## Before and after, on real data
+## Holidays: name them, or they look like noise
 
-One day ahead over the last year of each set (200 days for Rossmann). WAPE = total absolute
-miss / total volume, on open days. These are public sales and order counts used as a stand-in for
-warehouse volume; no files are included here.
+```bash
+sca calendar                                              # list quiet days nobody has named
+sca calendar --country JP --period obon=08-12:08-15 --period year_end=12-29:01-03 --month-start
+```
 
-| dataset | 4-week same-weekday average | before | after, no calendar | after, with calendar |
+Public holidays share one name, `public_holiday`, because each single holiday comes once a year and one
+past day is too little to learn from. `--by-name` keeps the names apart, for a shop that is busy on some
+holidays and quiet on others and has years of history. Rows you wrote yourself always win. `sca calendar`
+does not guess the country: that is a question for the site.
+
+## Results on real data
+
+One day ahead, on open days. WAPE = total absolute miss / total volume. These are public sales and order
+counts used as a stand-in for warehouse volume; no files are included here.
+
+**The warehouse that looked unpredictable.** Product Demand order lines (4 warehouses) missed by about 20%
+whatever we tried. The dataset does not say where the site is, but on Japanese public holidays it does about a
+quarter of its normal work, and it nearly stops in Obon week and at year end. Settings were chosen on 2014 and
+2015. This is 2016, weekdays:
+
+| Product Demand, 2016 | order lines: miss | spare work at the 0.8 margin | days covered | units: miss |
 |---|---:|---:|---:|---:|
-| Rossmann customers, 40 stores | 11.1% | 11.1% | 11.1% | **8.2%** |
-| Walmart M5 units, 10 stores | 9.4% | 9.3% | 9.3% | **8.9%** |
-| Store Item sales, 10 stores | 6.5% | 4.1% | 4.1% | no events in the data |
-| Product Demand order lines, 4 warehouses | 21.3% | 20.4% | 20.5% | no events in the data |
+| before | 20.5% | 27.0% | 85% | 30.8% |
+| now, no calendar | 19.0% | 23.0% | 82% | 29.8% |
+| now, `--country JP` | 13.5% | 18.1% | 84% | 26.0% |
+| now, with Obon, year end and month start as well | **11.5%** | **16.0%** | 83% | **25.7%** |
 
-- **Closed days.** Before, all 1,400 closed days in these sets got a normal plan. After, 280 did
-  without a calendar and 47 with one. No open Rossmann day was planned as closed.
-- **Warehouse orders did not get more accurate.** The 13% over-forecast fell to 3%, but the average miss
-  stayed the same. At the default safety margin, surplus rose from 19% to 27% of the work and
-  coverage from 76% to 85% of days.
-- **Typing errors.** One department-day multiplied by 10, 200 times on M5: 199 were caught, and
-  the next week's forecast moved by 0.7% on average.
+Order lines drive picking walks, units drive handling. Units stay hard: single orders can be huge, and
+nothing in this data announces them.
+
+**Did it hurt anywhere else?** Same change, on data not used to choose it:
+
+| dataset | before | now |
+|---|---:|---:|
+| Rossmann customers, 24 stores not used before, promo calendar | 8.4% | 8.3% |
+| Walmart M5 units, 10 stores, the year before the one we tuned on, event calendar | 9.3% | 9.3% |
+| Store Item sales, 6 stores not used before | 4.1% | 4.1% |
+
+- **A calendar has to fit the site.** Adding US public holidays under one name to 3 Walmart stores changed
+  nothing (8.0% either way): shops are busy on some holidays and quiet on others.
+- **Closed days.** Without a calendar, 280 of 1,400 closed days in these sets still got a plan; with one, 47.
+- **Typing errors.** One department-day multiplied by 10, 200 times on M5: 199 were caught.
 - **False alarms.** 8 department-days in a year across 10 Walmart stores and 22 on the warehouse
   order lines. Order quantities are far more uneven: 130. On such data, expect to confirm days by hand.
 

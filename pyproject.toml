@@ -10,6 +10,7 @@ dependencies = [
     "pandas>=2.1",
     "ortools>=9.10",
     "mcp>=2.4,<3",
+    "holidays>=0.50",
 ]
 
 [project.optional-dependencies]
