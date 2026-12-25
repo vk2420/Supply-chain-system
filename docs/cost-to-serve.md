@@ -122,7 +122,7 @@ productive share learned from the month before.
 | warehouse wages explained, average (worst month off by) | 84% (22 points) | 100% (7 points) |
 | losing orders reported as earning | 1,052 of 5,670 (19%) | 132 of 5,670 (2%) |
 
-**The last row is partly a new label, not better detection.** Orders near zero
+**The last row is partly a new label.** Orders near zero
 are now called "too close to call" instead of earning or losing. An independent
 run on ten more seeds (21 to 30) shows both views:
 
