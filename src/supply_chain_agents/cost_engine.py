@@ -8,8 +8,9 @@ one by one and added up by order, product, destination, area or store.
 
 Sharing rules for a vehicle that is paid per day or trip:
 
-- door:  every drop on the route carries an equal part of the van; when products
-         are assembled at home, by minutes: a normal drop plus the assembly time
+- door:  by minutes. Each drop carries its own standing and assembly time, and
+         the driving time is shared by distance. With hours or distances
+         unknown, drops share the driving, or the whole van, equally
 - store: unloading time is charged to that store; the rest is shared by space
 
 With a ``route_id`` column the vehicles are counted from the file, so the parts
@@ -27,6 +28,7 @@ import pandas as pd
 
 from .core import Field, Schema, ValidationReport, validate
 from .cost_setup import SetupProfile
+from .courier import Card
 
 COMPONENTS = ["work", "packaging", "storage", "stock_money", "delivery", "second_person", "assembly", "failed"]
 LABELS = {"work": "Warehouse work", "packaging": "Packaging", "storage": "Storage",
@@ -44,12 +46,18 @@ ORDERS = Schema("orders", [
     Field("route_id", required=False, description="van or truck trip that carried it that day", example="VAN-3"),
     Field("store", required=False, description="store code, for store orders", example=""),
     Field("area", required=False, description="delivery area", example="North"),
+    Field("distance_km", "float", required=False, min_value=0, description="warehouse to customer, for door orders",
+          example="12"),
+    Field("visits", "float", required=False, min_value=1, description="times the van went there, if a delivery failed",
+          example="1"),
     Field("customer", required=False, description="customer code, not a name", example="C-77"),
     Field("revenue", "float", required=False, description="sale value of the line, without tax", example="60"),
 ])
 PRODUCTS = Schema("products", [
     Field("product", description="product code", example="LAMP-01"),
     Field("unit_cost", "float", required=False, min_value=0, description="what one unit costs you", example="40"),
+    Field("weight_kg", "float", required=False, min_value=0, description="weight of one unit, for courier prices",
+          example="2.5"),
     Field("units_per_pallet", "float", required=False, min_value=0, description="units on a full pallet", example="50"),
     Field("days_in_stock", "float", required=False, min_value=0, description="average days from receipt to dispatch",
           example="20"),
@@ -67,7 +75,10 @@ PRODUCTS = Schema("products", [
 ], key=["product"])
 
 EXPERIMENTAL = ("Experimental. Use averages by product or area as a guide, and do not act on a single order's cost: "
-                "on real parcel freight charges the error was about 50% per order.")
+                "on real parcel charges the error was 28% per order with a price card, and van sharing is tested on "
+                "made-up data only.")
+DISTANCE_PART = 0.5  # of the driving: out and back grows with distance, hops between drops do not
+CLOSE_CALL = 0.15  # share of an order's cost; about the average error on a door order in the demo
 YES, NO = {"yes", "y", "true", "1", "1.0"}, {"no", "n", "false", "0", "0.0"}
 
 
@@ -164,7 +175,8 @@ def _prepare(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile
     return d, [r1, r2], warnings
 
 
-def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile) -> dict:
+def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile, courier_card: Card | None = None
+               ) -> dict:
     """Cost every order line. Returns the lines, what is missing, notes and the vehicle reconciliation."""
     todo = [q for q in prof.unanswered()]
     if todo:
@@ -203,6 +215,11 @@ def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile)
     # ---- warehouse
     if prof.get("warehouse_paid") == "own":
         wage = rate("wage_per_hour") / 60
+        if np.isfinite(rate("productive_share")):
+            wage /= rate("productive_share")  # paid minutes, not only the minutes spent on orders
+        else:
+            miss.add("work", "productive_share; paid time that is not work on an order is left out")
+            incomplete[:] = True
         for mask, col, qid in ((door, "door_minutes", "door_minutes_per_unit"),
                                (store, "store_minutes", "store_minutes_per_unit")):
             if mask.any():
@@ -230,8 +247,8 @@ def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile)
     if has_route.any():
         routed = has_route
         assembly = np.zeros(n)
-        if prof.get("home_services") in ("assembly", "both") and prof.get("minutes_per_drop"):
-            assembly = d["assembly_minutes"].fillna(0).to_numpy() * units / prof.get("minutes_per_drop")
+        if prof.get("home_services") in ("assembly", "both"):
+            assembly = d["assembly_minutes"].fillna(0).to_numpy() * units
         amount, vehicles, route_notes = _share_vehicles(d, has_route, pallets, units, size, assembly, rate)
         put("delivery", has_route, amount, "van_cost_per_day or truck_cost_per_trip")
         notes += route_notes
@@ -243,6 +260,11 @@ def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile)
         mode = prof.get("door_delivery")
         if mode == "own_van":
             put("delivery", m, rate("van_cost_per_day") / rate("drops_per_van") * once, "van_cost_per_day or drops_per_van")
+        elif mode == "courier" and prof.get("courier_pricing") == "card":
+            if courier_card is None:
+                raise ValueError("setup says the courier charges by weight and distance, but there is no courier_card.csv. "
+                                 "Learn one with `sca cost courier CHARGES.csv`, or type it (see docs/cost-to-serve.md)")
+            put("delivery", m, _courier(d, okey, once, courier_card, m, warnings), "weight_kg or distance_km")
         elif mode == "courier":
             put("delivery", m, rate("courier_per_parcel") * once, "courier_per_parcel")
         else:
@@ -297,14 +319,33 @@ def cost_lines(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile)
             "vehicles": vehicles, "reports": reports}
 
 
+def _courier(d: pd.DataFrame, okey: list, once: np.ndarray, card: Card, mask: np.ndarray, warnings: list[str]
+             ) -> np.ndarray:
+    """Courier price per line from the card. One parcel is a unit or a whole order, as the card says."""
+    km = d["distance_km"].groupby(okey).transform("max").to_numpy()
+    if card.per == "unit":
+        price, outside = card.price(d["weight_kg"], km)
+        out = price * (d["units"] * d["share"]).to_numpy()
+    else:
+        kg = d["weight_kg"] * d["units"]
+        whole = kg.groupby(okey).transform("sum").where(kg.notna().groupby(okey).transform("all"))
+        price, outside = card.price(whole, km)
+        out = price * once
+    if (outside & mask).any():
+        warnings.append(f"{int((outside & mask).sum())} order lines are heavier or farther than the courier card goes; "
+                        "its last price was used, so they are probably too cheap")
+    return out
+
+
 def _share_vehicles(d: pd.DataFrame, use: np.ndarray, pallets: np.ndarray, units: np.ndarray, size: np.ndarray,
                     assembly: np.ndarray, rate) -> tuple[np.ndarray, list[dict], list[str]]:
     """Share each counted vehicle over its lines. Returns cost per line (NaN where not used).
 
-    assembly: assembly time per line, in normal drops (0 = none).
+    assembly: minutes of assembly per line (0 = none).
     """
     r = pd.DataFrame({"route": d["date"].astype(str) + "|" + d["route_id"].astype(str), "dest": d["destination"],
-                      "order": d["order_id"].astype(str), "size": size, "extra": assembly,
+                      "order": d["order_id"].astype(str), "size": size, "extra": assembly, "km": d["distance_km"],
+                      "visits": d["visits"].fillna(1.0),
                       "store": d["store"].astype("string").fillna(d["order_id"].astype("string"))})[use]
     notes = []
     space = pd.Series(pallets, index=d.index)[use]
@@ -326,10 +367,28 @@ def _share_vehicles(d: pd.DataFrame, use: np.ndarray, pallets: np.ndarray, units
         notes.append(f"{int(both.sum())} routes served doors and stores; each was split by number of stops first.")
     r["paid"], r["n_door"], r["n_store"] = (r["route"].map(x) for x in (paid, stops["door"], stops["store"]))
     r["leg"] = r["paid"] * np.where(r["dest"] == "door", r["n_door"], r["n_store"]) / (r["n_door"] + r["n_store"])
-    # door: one normal drop each, over the lines of that drop, plus assembly time on the lines that need it
+    # door: each drop's own minutes, plus its part of the driving
+    leg_of = [r["route"], r["dest"]]
     in_stop = r["size"] / r.groupby(["route", "dest", "stop"])["size"].transform("sum")
-    weight = in_stop + r["extra"]
-    per_door = r["leg"] * weight / weight.groupby([r["route"], r["dest"]]).transform("sum")
+    stand, hours = rate("stop_minutes"), rate("van_hours")
+    if (r["dest"] == "door").any() and np.isfinite(stand) and np.isfinite(hours):
+        visits = r["visits"].groupby([r["route"], r["dest"], r["stop"]]).transform("max") * in_stop
+        own = stand * visits + r["extra"]
+        out_for = hours * 60 * r["n_door"] / (r["n_door"] + r["n_store"])
+        driving = (out_for - own.groupby(leg_of).transform("sum")).clip(lower=0)
+        far = r["km"].groupby([r["route"], r["dest"], r["stop"]]).transform("max") * in_stop
+        known = r["km"].notna().groupby(leg_of).transform("all") & (far.groupby(leg_of).transform("sum") > 0)
+        if not known[r["dest"] == "door"].all():
+            notes.append("Some routes have no distance_km for every drop; their driving time was shared equally.")
+        equally = visits / visits.groupby(leg_of).transform("sum")
+        by_km = far / far.groupby(leg_of).transform("sum")
+        part = np.where(known, DISTANCE_PART * by_km + (1 - DISTANCE_PART) * equally, equally)
+        weight = own + driving * part
+    else:
+        weight = in_stop
+        if (r["dest"] == "door").any():
+            notes.append("van_hours or stop_minutes is unknown, so every drop on a route carries the same part of the van.")
+    per_door = r["leg"] * weight / weight.groupby(leg_of).transform("sum")
     # store: unloading to the stop, the rest by space
     per_store = np.nan
     if (r["dest"] == "store").any():
@@ -371,7 +430,7 @@ def roll_up(lines: pd.DataFrame, by: str | list[str]) -> pd.DataFrame:
 
 
 def orders_table(lines: pd.DataFrame) -> pd.DataFrame:
-    """One row per order, with a verdict: loses, earns, or not sure because a cost is missing."""
+    """One row per order, with a verdict: loses, earns, too close to call, or not sure because a cost is missing."""
     d = lines
     g = d.groupby("order_id", sort=False)
     out = g[["units"] + COMPONENTS + ["total_cost"]].sum()
@@ -382,9 +441,11 @@ def orders_table(lines: pd.DataFrame) -> pd.DataFrame:
     dest = g["destination"].agg(["first", "nunique"])
     out["destination"] = dest["first"].where(dest["nunique"] == 1, "both")
     out["area"] = g["area"].first()
-    # missing costs only push the total up, so a loss stays a loss but a profit is not certain
-    out["verdict"] = np.select([out["contribution"].isna(), out["contribution"] < 0, out["incomplete"]],
-                               ["no margin data", "loses", "not sure"], "earns")
+    # Missing costs only push the total up, so a loss stays a loss but a profit is not certain.
+    # A result nearer to zero than the usual error of one order's cost is called close, not a loss or a profit.
+    near = out["contribution"].abs() < CLOSE_CALL * out["total_cost"]
+    out["verdict"] = np.select([out["contribution"].isna(), near, out["contribution"] < 0, out["incomplete"]],
+                               ["no margin data", "too close to call", "loses", "not sure"], "earns")
     return out.reset_index().sort_values("contribution", na_position="last").reset_index(drop=True)
 
 
@@ -413,10 +474,15 @@ def ten_percent(lines: pd.DataFrame, prof: SetupProfile) -> list[dict]:
     return sorted(out, key=lambda x: -x["saving"])
 
 
-def compare_bills(lines: pd.DataFrame, transport_bill: float | None, warehouse_bill: float | None) -> list[dict]:
-    """How much of the money really paid the engine explains. The main measure of trust."""
+def compare_bills(lines: pd.DataFrame, prof: SetupProfile, transport_bill: float | None, warehouse_bill: float | None,
+                  wages_bill: float | None = None) -> list[dict]:
+    """How much of the money really paid the engine explains. The main measure of trust.
+
+    The wages bill also gives the productive_share to use next month.
+    """
     out = []
-    for name, bill, steps in (("transport", transport_bill, TRANSPORT), ("warehouse", warehouse_bill, WAREHOUSE)):
+    for name, bill, steps in (("wages", wages_bill, ["work"]), ("transport", transport_bill, TRANSPORT),
+                              ("warehouse", warehouse_bill, WAREHOUSE)):
         if bill is None:
             continue
         if not bill > 0:
@@ -425,22 +491,30 @@ def compare_bills(lines: pd.DataFrame, transport_bill: float | None, warehouse_b
         out.append({"bill": name, "paid": round(float(bill), 2), "explained": round(got, 2),
                     "explained_pct": round(100 * got / bill, 1), "within_5_pct": abs(got / bill - 1) <= 0.05,
                     "steps": [LABELS[s] for s in steps]})
+        if name == "wages" and prof.get("warehouse_paid") == "own" and got > 0:
+            share = got * (prof.get("productive_share") or 1.0) / bill
+            if share > 1:
+                raise ValueError("the work on these orders costs more than the wages bill; check the minutes per unit, "
+                                 "the wage and that the bill covers the same days")
+            out[-1]["productive_share"] = round(share, 4)
     return out
 
 
 def analyse(orders: pd.DataFrame, products: pd.DataFrame, prof: SetupProfile, use_examples: bool = False,
-            transport_bill: float | None = None, warehouse_bill: float | None = None) -> dict:
+            transport_bill: float | None = None, warehouse_bill: float | None = None, wages_bill: float | None = None,
+            courier_card: Card | None = None) -> dict:
     """Everything the report needs."""
     filled: list[str] = []
     if use_examples:
         prof, filled = prof.with_examples()
-    r = cost_lines(orders, products, prof)
+    r = cost_lines(orders, products, prof, courier_card)
     lines = r["lines"]
     r |= {"profile": prof, "example_rates": filled, "orders": orders_table(lines),
           "by_destination": roll_up(lines, "destination"), "by_product": roll_up(lines, "product"),
           "by_product_destination": roll_up(lines, ["product", "destination"]),
           "by_area": roll_up(lines, ["area", "destination"]), "by_store": roll_up(lines, "store"),
-          "ten_percent": ten_percent(lines, prof), "bills": compare_bills(lines, transport_bill, warehouse_bill)}
+          "ten_percent": ten_percent(lines, prof),
+          "bills": compare_bills(lines, prof, transport_bill, warehouse_bill, wages_bill)}
     return r
 
 
@@ -496,6 +570,9 @@ def report_markdown(r: dict, title: str = "Cost to serve") -> str:
             return ["## Orders that lose money", "",
                     "Not worked out: this needs revenue in the order file and unit_cost in the product file."]
         txt = f"{v.get('loses', 0):,} of {s['orders']:,} orders lose money, {s['money_lost_on_losing_orders']:,.0f} {cur} in total."
+        if v.get("too close to call"):
+            txt += (f" Another {v['too close to call']:,} are too close to call: the result is smaller than the usual "
+                    f"error, {CLOSE_CALL:.0%} of the order's cost.")
         if v.get("not sure"):
             txt += f" Another {v['not sure']:,} look fine but have a cost missing."
         if v.get("no margin data"):
@@ -537,6 +614,10 @@ def report_markdown(r: dict, title: str = "Cost to serve") -> str:
         out += ["", "## Against the real bills", ""]
         out += _table(["bill", "paid", "explained", "share"],
                       [[b["bill"], f"{b['paid']:,.0f}", f"{b['explained']:,.0f}", f"{b['explained_pct']}%"] for b in s["bills"]])
+        share = next((b["productive_share"] for b in s["bills"] if "productive_share" in b), None)
+        if share is not None:
+            out += ["", f"By this wages bill, {share:.0%} of paid warehouse time was work on these orders. To use it: "
+                        f"`sca cost setup --answer productive_share={share}`."]
     if s["notes"]:
         out += ["", "## Notes", ""] + [f"- {x}" for x in s["notes"]]
     return "\n".join(out) + "\n"

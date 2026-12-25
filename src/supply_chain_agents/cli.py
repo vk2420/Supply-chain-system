@@ -183,11 +183,20 @@ def cmd_cost(args) -> None:
     if args.cost_cmd == "template":
         print("Wrote:", *cost_pack.write_templates(args.out), sep="\n  ")
         return
+    if args.cost_cmd == "courier":
+        r = cost_pack.learn_card(args.charges)
+        print(f"Tested on the newest {r['test_orders']:,} orders (from {r['test_from']}), which the card had not seen:\n"
+              f"  this card    {r['test']['error_pct']}% average error per order, {r['test']['explained_pct']}% of the money explained\n"
+              f"  one price    {r['one_price_error_pct']}% average error per order\n"
+              f"The courier counts each {r['per']} as one parcel. Saved: {r['file']}")
+        for n in r["notes"]:
+            print("note:", n)
+        return
     if args.cost_cmd == "demo":
         out = cost_pack.run_demo(args.days, args.seed)
     else:
         out = cost_pack.run(args.orders, args.products, args.mapping, args.use_example_rates, args.labour_standards,
-                            args.transport_bill, args.warehouse_bill)
+                            args.transport_bill, args.warehouse_bill, args.wages_bill)
     if args.json:
         print(json.dumps(out["summary"], indent=2, default=float))
     else:
@@ -357,6 +366,9 @@ def main(argv: list[str] | None = None) -> None:
     s = csub.add_parser("template", help="write example order and product files and a column mapping")
     s.add_argument("--out", default=".")
     s.set_defaults(fn=cmd_cost)
+    s = csub.add_parser("courier", help="learn the courier's prices by weight and distance from past charges")
+    s.add_argument("charges", help="CSV with order_id, date, weight_kg, distance_km, charge (+ units)")
+    s.set_defaults(fn=cmd_cost)
     s = csub.add_parser("run", help="cost your own orders with the saved setup")
     s.add_argument("orders", help="CSV with order_id, date, product, units (+ destination, route_id, area, revenue, ...)")
     s.add_argument("products", help="CSV with product (+ unit_cost, units_per_pallet, days_in_stock, ...)")
@@ -366,6 +378,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--labour-standards", dest="labour_standards", action="store_true",
                    help="warehouse minutes from the labour pack, by department and sku_class")
     s.add_argument("--transport-bill", dest="transport_bill", type=float, help="what you really paid, to compare")
+    s.add_argument("--wages-bill", dest="wages_bill", type=float,
+                   help="warehouse wages really paid for these orders; also works out productive_share")
     s.add_argument("--warehouse-bill", dest="warehouse_bill", type=float, help="wages and rent really paid, to compare")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_cost)

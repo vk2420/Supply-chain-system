@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from supply_chain_agents import cost_demo, cost_engine, cost_pack
+from supply_chain_agents import cost_demo, cost_engine, cost_pack, courier
 from supply_chain_agents.cli import main
 from supply_chain_agents.cost_setup import QUESTIONS, STRUCTURAL, SetupProfile
 
@@ -19,7 +19,7 @@ def home(tmp_path, monkeypatch):
 
 def setup(**changes):
     a = {**cost_demo.ANSWERS, "home_services": "none", "door_minutes_per_unit": 7, "door_minutes_per_order": 0,
-         "store_minutes_per_unit": 2, "drops_per_van": 40, **changes}
+         "store_minutes_per_unit": 2, "drops_per_van": 40, "productive_share": 1, **changes}
     p = SetupProfile()
     while (q := p.next_question()) is not None:
         p.answer(q.id, a[q.id] if q.id in a else q.example)
@@ -148,6 +148,87 @@ def test_assembly_and_second_person_only_where_needed():
     assert d["assembly"].tolist() == pytest.approx([15, 0, 0])  # 2 x 30 min x 15 an hour
 
 
+def door_van(km, visits, **changes):
+    d = orders(*((f"O{i}", "LAMP", 1, "door", "V1") for i in range(len(km)))).assign(distance_km=km, visits=visits)
+    return cost_engine.cost_lines(d, products(), setup(van_hours=10, stop_minutes=30, **changes))
+
+
+def test_far_drops_and_second_visits_carry_more_of_the_van():
+    # 600 minutes: 4 visits x 30 standing, 480 driving, half by km and half per visit
+    r = door_van([10, 10, 60], [1, 2, 1])
+    got = r["lines"]["delivery"]
+    assert got.sum() == pytest.approx(400) and got[2] > got[1] > got[0]
+    assert got[0] == pytest.approx(400 * (30 + 240 * 10 / 80 + 240 / 4) / 600)
+    # a missing distance falls back to equal driving, and says so
+    r = door_van([10, None, 60], [1, 1, 1])
+    assert r["lines"]["delivery"].tolist() == pytest.approx([400 / 3] * 3) and r["notes"]
+
+
+# ---------------------------------------------------------------- courier card
+def charges(n=3000, per="unit", seed=0):
+    rng = np.random.default_rng(seed)
+    d = pd.DataFrame({"order_id": [f"C{i}" for i in range(n)], "weight_kg": rng.uniform(0.2, 20, n).round(2),
+                      "units": rng.integers(1, 4, n), "distance_km": rng.uniform(5, 900, n).round(1),
+                      "date": pd.date_range("2026-01-01", periods=60).repeat(n // 60).strftime("%Y-%m-%d")})
+    price = lambda kg: 3 + 0.4 * kg + 0.01 * d["distance_km"]  # noqa: E731
+    d["charge"] = price(d["weight_kg"]) * d["units"] if per == "unit" else price(d["weight_kg"] * d["units"])
+    d["charge"] *= rng.lognormal(0, 0.05, n)
+    return d
+
+
+@pytest.mark.parametrize("per", ["unit", "order"])
+def test_card_is_learned_and_tested_on_newer_charges(per):
+    r = courier.fit(charges(per=per))
+    assert r["per"] == per and r["test"]["error_pct"] < 15 < r["one_price_error_pct"]
+    assert (np.diff(r["card"].grid, axis=0) >= 0).all() and (np.diff(r["card"].grid, axis=1) >= 0).all()
+
+
+def test_the_newest_charges_do_not_help_their_own_test():
+    d = charges()
+    d.loc[d["date"] >= "2026-02-20", "charge"] *= 2
+    r = courier.fit(d)
+    assert r["test"]["explained_pct"] < 60 and any("prices have moved" in n for n in r["notes"])
+
+
+def test_courier_card_prices_units_or_whole_orders():
+    table = [(1, 100, 5), (1, 500, 8), (10, 100, 9), (10, 500, 14)]
+    p = setup(destinations="door", door_delivery="courier", courier_pricing="card", door_failed_share=0)
+    d = orders(("A", "LAMP", 3), ("B", "LAMP", 1), ("C", "LAMP", 30))
+    d["distance_km"] = [80, 300, 80]
+    want = {"unit": [15, 8, 150], "order": [9, 8, 9]}
+    for per, price in want.items():
+        card = courier.Card(pd.DataFrame(table, columns=["max_kg", "max_km", "price"]).assign(per=per))
+        r = cost_engine.cost_lines(d, products({**LAMP, "weight_kg": 0.9}), p, card)
+        assert r["lines"]["delivery"].tolist() == pytest.approx(price)
+        assert any("heavier or farther" in w for w in r["warnings"]) == (per == "order")
+    assert "delivery" in cost_engine.cost_lines(d, products(), p, card)["missing"]  # no weight, no price
+    with pytest.raises(ValueError, match="courier_card.csv"):
+        cost_engine.cost_lines(d, products(), p)
+    with pytest.raises(ValueError, match="every max_km"):
+        courier.Card(pd.DataFrame(table[:3], columns=["max_kg", "max_km", "price"]))
+
+
+# ---------------------------------------------------------------- paid time and close calls
+def test_productive_share_comes_from_the_wages_bill():
+    one = orders(("A", "LAMP", 1, "door"))
+    r = cost_engine.analyse(one, products(), setup(), wages_bill=2.0)
+    share = r["bills"][0]["productive_share"]
+    assert share == pytest.approx(0.70)  # 7 minutes of work at 12 an hour is 1.40
+    r = cost_engine.analyse(one, products(), setup(productive_share=share), wages_bill=2.0)
+    assert r["bills"][0]["explained_pct"] == 100.0 and r["bills"][0]["productive_share"] == pytest.approx(share)
+    with pytest.raises(ValueError, match="more than the wages bill"):
+        cost_engine.analyse(one, products(), setup(), wages_bill=1.0)
+    assert "work" in cost_engine.cost_lines(one, products(), setup(productive_share="unknown"))["missing"]
+
+
+def test_a_result_smaller_than_the_usual_error_is_not_called():
+    # cost 13.45 and unit cost 40: 53.45 breaks even
+    r = cost_engine.analyse(orders(*((n, "LAMP", 1, "door", None, None, v) for n, v in
+                                     (("A", 50), ("B", 53), ("C", 55), ("D", 60)))), products(), setup())
+    assert r["orders"].set_index("order_id")["verdict"].to_dict() == {
+        "A": "loses", "B": "too close to call", "C": "too close to call", "D": "earns"}
+
+
 # ---------------------------------------------------------------- unknowns
 def test_unknown_rate_is_reported_and_total_is_a_floor():
     r = cost_engine.analyse(orders(("A", "LAMP", 1, "door", None, None, 100), ("B", "LAMP", 1, "door", None, None, 41)),
@@ -208,8 +289,10 @@ def test_demo_beats_one_flat_cost(seed):
     g = x["grade"]
     assert not x["result"]["missing"]
     assert g["bills"]["vans_and_trucks"]["explained_pct"] == 100.0
-    assert 78 < g["bills"]["warehouse_wages"]["explained_pct"] < 92
-    assert g["door_order_error_pct"]["engine"] < 20 < 45 < g["door_order_error_pct"]["one_flat_cost"]
+    assert 88 < g["bills"]["warehouse_wages"]["explained_pct"] < 112  # the share comes from the month before
+    lose = g["losing_door_orders"]["engine"]
+    assert lose["missed"] < 0.1 * lose["really_lose"] and lose["flagged_and_right"] > 0.85 * lose["flagged"]
+    assert g["door_order_error_pct"]["engine"] < 15 < 38 < g["door_order_error_pct"]["one_flat_cost"]
 
 
 def test_every_result_says_it_is_experimental():
@@ -241,6 +324,9 @@ def test_commands_end_to_end(home, capsys):
           "--mapping", str(t / "cost_mapping.json"), "--transport-bill", "410", "--json"])
     s = json.loads(capsys.readouterr().out)
     assert s["orders"] == 1 and s["bills"][0]["paid"] == 410 and not s["missing"]
+    charges().to_csv(home / "charges.csv", index=False)
+    main(["cost", "courier", str(home / "charges.csv")])
+    assert "one price" in capsys.readouterr().out and cost_pack.load_card().per == "unit"
     main(["cost", "demo", "--days", "3"])
     assert "Graded against the hidden truth" in capsys.readouterr().out
     # the demo must not touch the user's own setup or results
