@@ -65,8 +65,11 @@ def save_policy(policy: MarginPolicy) -> str:
 
 
 def forecast_misses(volumes: pd.DataFrame, std: pd.DataFrame, flows: dict[str, str],
-                    dates: list[str]) -> pd.DataFrame:
-    """needed hours / forecast hours per activity for each date, forecasting only from earlier days."""
+                    dates: list[str], logged: pd.Series | None = None) -> pd.DataFrame:
+    """needed hours / forecast hours per activity for each date, forecasting only from earlier days.
+
+    logged: hours really worked by (date, activity), when the task log holds every task. Then the miss
+    includes the standards being off, not only the volume. Without it, needed = real units at standard pace."""
     h = forecast.History(volumes, workspace.calendar())
     rows = []
     for d in dates:
@@ -80,10 +83,24 @@ def forecast_misses(volumes: pd.DataFrame, std: pd.DataFrame, flows: dict[str, s
         if real.empty:
             continue
         plan_h = planner.workload(fc, std, flows).groupby("activity")["hours"].sum()
-        need_h = planner.workload(real, std, flows).groupby("activity")["hours"].sum()
+        need_h = (planner.workload(real, std, flows).groupby("activity")["hours"].sum() if logged is None
+                  else logged.get(d, pd.Series(dtype=float)))
         for a in flows:
             if plan_h.get(a, 0) > 0:
                 rows.append({"date": d, "activity": a, "ratio": need_h.get(a, 0) / plan_h[a]})
+    return pd.DataFrame(rows, columns=["date", "activity", "ratio"])
+
+
+def standard_misses(volumes: pd.DataFrame, std: pd.DataFrame, flows: dict[str, str], dates: list[str],
+                    logged: pd.Series | None) -> pd.DataFrame:
+    """logged hours / standard hours for the real volume: what still goes wrong when the work is known.
+
+    Empty without a complete task log, because then nothing measures how far the standards are off."""
+    rows = []
+    for d in dates if logged is not None else []:
+        plan_h = planner.workload(volumes[volumes["date"] == d], std, flows).groupby("activity")["hours"].sum()
+        need_h = logged.get(d, pd.Series(dtype=float))
+        rows += [{"date": d, "activity": a, "ratio": need_h.get(a, 0) / h} for a, h in plan_h.items() if h > 0]
     return pd.DataFrame(rows, columns=["date", "activity", "ratio"])
 
 
@@ -111,7 +128,8 @@ def uplifts(misses: pd.DataFrame, before: str, policy: MarginPolicy, activities)
 
 
 def for_day(date: str, std: pd.DataFrame, policy: MarginPolicy | None = None,
-            volumes: pd.DataFrame | None = None, flows: dict[str, str] | None = None) -> dict[str, dict]:
+            volumes: pd.DataFrame | None = None, flows: dict[str, str] | None = None,
+            logged: pd.Series | None = None) -> dict[str, dict]:
     """Uplifts to apply to the plan for `date`, learned from the days just before it."""
     policy = policy or load_policy()
     flows = flows or workspace.activity_flows()
@@ -119,4 +137,4 @@ def for_day(date: str, std: pd.DataFrame, policy: MarginPolicy | None = None,
         return uplifts(pd.DataFrame(columns=["date", "activity", "ratio"]), date, policy, flows)
     volumes = volumes if volumes is not None else workspace.load("volumes.csv")
     past = sorted(d for d in volumes["date"].unique() if d < date)[-policy.lookback_days:]
-    return uplifts(forecast_misses(volumes, std, flows, past), date, policy, flows)
+    return uplifts(forecast_misses(volumes, std, flows, past, logged), date, policy, flows)

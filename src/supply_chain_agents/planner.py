@@ -30,30 +30,73 @@ class ShiftAssumptions:
         return (self.shift_hours - self.break_hours) * self.utilisation
 
 
-def workload(fc: pd.DataFrame, standards: pd.DataFrame, flows: dict[str, str] | None = None) -> pd.DataFrame:
+WORKLOAD_COLUMNS = ["activity", "department", "sku_class", "units", "min_per_unit", "hours", "standard_source", "known",
+                    "known_uplift"]
+_RATES = ["min_per_unit", "min_per_task", "min_per_extra_unit", "units_per_flow_unit", "tasks_per_flow_task"]
+
+
+def workload(fc: pd.DataFrame, standards: pd.DataFrame, flows: dict[str, str] | None = None,
+             known: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Standard hours per activity, department and SKU class.
+
+    fc: units per flow, and optionally tasks per flow (inbound_tasks, outbound_tasks). With tasks the
+    two-part standard is used, without them minutes per unit.
+    known: work already certain (see known_work.py): activity, department, sku_class, units, tasks,
+    counted in the units of the flow. Its rows are marked, because the forecast's safety margin is not
+    for them; an optional `uplift` column carries their own.
+    """
     flows = flows or DEFAULT_FLOWS
-    std = standards.set_index(["activity", "department", "sku_class"])["min_per_unit"]
-    parent = standards.groupby(["activity", "sku_class"])["min_per_unit"].mean()
+    keys = ["activity", "department", "sku_class"]
+    std = standards.reindex(columns=keys + _RATES)
+    cells = {k: r for k, *r in zip(zip(*(std[c] for c in keys)), *(std[c] for c in _RATES))}
+    by_class = {k: r.tolist() for k, r in std.groupby(["activity", "sku_class"])[_RATES].mean().iterrows()}
+    by_activity = {k: r.tolist() for k, r in std.groupby("activity")[_RATES].mean().iterrows()}
     rows = []
+
+    def add(a, department, sku_class, units, tasks, is_known=False, known_uplift=1.0):
+        if not units > 0:
+            return
+        for table, key, src in ((cells, (a, department, sku_class), "standard"),
+                                (by_class, (a, sku_class), "fallback: other departments"),
+                                (by_activity, a, "fallback: whole activity")):
+            if key in table:
+                mpu, per_task, per_unit, u_share, t_share = table[key]
+                break
+        else:
+            raise ValueError(f"No standard for {(a, department, sku_class)}: the task log has no {a} tasks")
+        u = units if pd.isna(u_share) else units * u_share
+        if pd.isna(tasks) or pd.isna(per_task):
+            minutes = u * mpu
+        else:
+            minutes = (tasks if pd.isna(t_share) else tasks * t_share) * per_task + u * per_unit
+        rows.append({"activity": a, "department": department, "sku_class": sku_class, "units": int(round(u)),
+                     "min_per_unit": round(minutes / u, 4) if u else 0.0, "hours": round(minutes / 60, 2),
+                     "standard_source": src, "known": is_known, "known_uplift": known_uplift})
+
+    has_tasks = {f: f"{f}_tasks" in fc.columns for f in ("inbound", "outbound")}
     for r in fc.itertuples(index=False):
         for a, flow in flows.items():
-            units = r.inbound_units if flow == "inbound" else r.outbound_units
-            if units <= 0:
-                continue
-            key = (a, r.department, r.sku_class)
-            if key in std.index:
-                mpu, src = float(std[key]), "standard"
-            elif (a, r.sku_class) in parent.index:
-                mpu, src = float(parent[(a, r.sku_class)]), "fallback: other departments"
-            else:
-                raise ValueError(f"No standard for {key} and no fallback")
-            rows.append(
-                {"activity": a, "department": r.department, "sku_class": r.sku_class,
-                 "units": int(units), "min_per_unit": round(mpu, 4),
-                 "hours": round(units * mpu / 60, 2), "standard_source": src}
-            )
-    return pd.DataFrame(rows, columns=["activity", "department", "sku_class", "units", "min_per_unit",
-                                       "hours", "standard_source"])
+            tasks = getattr(r, f"{flow}_tasks") if has_tasks[flow] else float("nan")
+            add(a, r.department, r.sku_class, getattr(r, f"{flow}_units"), tasks)
+    if known is not None:
+        for r in known.itertuples(index=False):
+            add(r.activity, r.department, r.sku_class, r.units, r.tasks, True, getattr(r, "uplift", 1.0))
+    return pd.DataFrame(rows, columns=WORKLOAD_COLUMNS).astype({"known": bool})
+
+
+def with_margin(wl: pd.DataFrame, uplift: dict[str, float] | None) -> pd.Series:
+    """Hours to staff per workload row. The margin covers forecast misses, so known work has its own, smaller one."""
+    factor = wl["activity"].map(uplift or {}).astype(float).fillna(1.0)
+    return wl["hours"] * factor.where(~wl["known"], wl["known_uplift"])
+
+
+def add_hour_columns(summary: pd.DataFrame, wl: pd.DataFrame, uplift: dict[str, float]) -> None:
+    """Show where the planned hours come from: forecast, the margin on it, and known work."""
+    fc_h = wl[~wl["known"]].groupby("activity")["hours"].sum()
+    known_h = (wl["hours"] * wl["known_uplift"])[wl["known"]].groupby(wl["activity"]).sum()
+    summary.insert(1, "forecast_hours", summary["activity"].map(fc_h).fillna(0.0).round(2))
+    summary.insert(2, "margin_uplift", summary["activity"].map(lambda a: uplift.get(a, 1.0)))
+    summary.insert(3, "known_hours", summary["activity"].map(known_h).fillna(0.0).round(2))
 
 
 def repeatable(solver: cp_model.CpSolver, limit: float) -> None:
@@ -128,16 +171,16 @@ def assign(
     return sdf, adf
 
 
-def plan_day(fc, standards, roster, assumptions=None, absent=None, flows=None, uplift=None):
-    """uplift: {activity: factor} safety margin on forecast hours (see margin.py)."""
+def plan_day(fc, standards, roster, assumptions=None, absent=None, flows=None, uplift=None, known=None):
+    """uplift: {activity: factor} safety margin on forecast hours (see margin.py).
+    known: certain work, see workload()."""
     assumptions = assumptions or ShiftAssumptions()
     flows = flows or DEFAULT_FLOWS
     uplift = uplift or {}
-    wl = workload(fc, standards, flows)
-    forecast_h = wl.groupby("activity")["hours"].sum().reindex(list(flows)).dropna().to_dict()
-    demand = {a: h * uplift.get(a, 1.0) for a, h in forecast_h.items()}
+    wl = workload(fc, standards, flows, known)
+    planned = with_margin(wl, uplift).groupby(wl["activity"]).sum()
+    demand = planned.reindex(list(flows)).dropna().to_dict()
     summary, assignments = assign(demand, roster, assumptions, absent)
-    summary.insert(1, "forecast_hours", summary["activity"].map(forecast_h).round(2))
-    summary.insert(2, "margin_uplift", summary["activity"].map(lambda a: uplift.get(a, 1.0)))
+    add_hour_columns(summary, wl, uplift)
     return {"workload": wl, "summary": summary, "assignments": assignments,
             "assumptions": assumptions}

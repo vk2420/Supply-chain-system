@@ -11,7 +11,7 @@ import pandas as pd
 from . import __version__, synthetic, workspace
 from . import importer
 from .agents import BacktestAgent, Coordinator, ImportAgent, StandardsAgent, WorkforceAgent
-from . import workforce
+from . import known_work, workforce
 
 
 def _next_day(volumes: pd.DataFrame) -> str:
@@ -28,18 +28,27 @@ def cmd_generate(args) -> None:
 
 def cmd_plan(args) -> None:
     date = args.date or _next_day(workspace.load("volumes.csv"))
+    if args.known:
+        if args.known == "none":
+            workspace.path(known_work.FILE).unlink(missing_ok=True)
+        else:
+            workspace.save(known_work.read(args.known, date, workspace.activity_flows()), known_work.FILE)
     out = Coordinator().run_day(date, args.absent)
     print(json.dumps(out, indent=2, default=str) if args.json else out["report"])
 
 
 def cmd_standards(args) -> None:
+    if args.test:
+        r = StandardsAgent().test(args.holdout).data
+        print(json.dumps(r, indent=2, default=str) if args.json else r["report_markdown"])
+        return
     print(json.dumps(StandardsAgent().run().to_dict(), indent=2, default=str))
 
 
 def cmd_demo(args) -> None:
     cmd_generate(args)
     print()
-    args.date, args.absent, args.json = None, [], False
+    args.date, args.absent, args.json, args.known = None, [], False, None
     cmd_plan(args)
 
 
@@ -58,7 +67,7 @@ def cmd_import(args) -> None:
     print(res.summary)
     if not res.data["ok"]:
         sys.exit(2)
-    print(f"Files are in {workspace.home()}. Next: `sca backtest` (if you passed --actual-shifts) or `sca plan`.")
+    print(f"Files are in {workspace.home()}. Next: `sca standards --test`, `sca backtest` and `sca plan`.")
 
 
 def cmd_calendar(args) -> None:
@@ -254,6 +263,8 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("plan", help="run the daily cycle on the workspace data")
     s.add_argument("--date", help="YYYY-MM-DD, default: day after the last history date")
     s.add_argument("--absent", nargs="*", default=[], help="absent worker ids")
+    s.add_argument("--known", metavar="FILE", help="booked orders, expected receipts and backlog (see `sca template`); "
+                                                   "kept for later re-plans of that day, `--known none` forgets it")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_plan)
 
@@ -280,7 +291,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_calendar)
 
-    s = sub.add_parser("backtest", help="compare the plan with shifts you actually ran")
+    s = sub.add_parser("backtest", help="compare the plan with a simple rule, and with the shifts you ran")
     s.add_argument("--days", type=int, default=28)
     s.add_argument("--sweep", action="store_true", help="repeat at several safety margins: over vs short trade-off")
     s.add_argument("--json", action="store_true")
@@ -322,7 +333,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_brief)
 
-    sub.add_parser("standards", help="estimate standards and print them").set_defaults(fn=cmd_standards)
+    s = sub.add_parser("standards", help="estimate standards and print them")
+    s.add_argument("--test", action="store_true", help="check them against plain averages on your newest days")
+    s.add_argument("--holdout", type=int, default=28, help="how many of the newest days to test on (28)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_standards)
 
     inv = sub.add_parser("inventory", help="replenishment: min-max, (s,Q), (R,S), EOQ, safety stock")
     isub = inv.add_subparsers(dest="inv_cmd", required=True)

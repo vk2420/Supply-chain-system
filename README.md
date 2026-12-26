@@ -9,9 +9,9 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.8). Three packs: warehouse labour (runs end to end on a
-> synthetic warehouse, imports your task history, backtests against the shifts
-> you ran, sizes the permanent team per department and deploys it across
+> Status: early (v0.9). Three packs: warehouse labour (runs end to end on a
+> synthetic warehouse, imports your task history, plans from the forecast plus the
+> orders you already have, backtests against the shifts you ran and a simple rule, sizes the permanent team per department and deploys it across
 > departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
 > EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
 > data), and cost to serve (what each order costs, experimental, not proven on
@@ -25,9 +25,16 @@ deterministic engine you can read and test.
 A single "units per hour" figure for the whole building does not work. A sofa
 pick and a mug pick are different jobs. Receiving, putaway, picking, packing
 and loading all run at different speeds, and when the SKU mix changes the
-right headcount moves with it. This project measures work in **minutes per
-unit by activity, department and SKU class**, then turns forecast units into
-standard hours and standard hours into people.
+right headcount moves with it. This project measures work by **activity,
+department and SKU class, as a time per task plus a time per unit**, then turns
+volume into standard hours and standard hours into people.
+
+**Tested on real pick times:** on 68,053 picks from a real warehouse
+([public data](https://github.com/samrabehic/wms-picking-time-prediction-dataset-results)), one units-per-hour
+rate missed the hours of a block of work by 23% on average. Standards by SKU, with a time per
+task and per unit, missed by 7.7%. That is one warehouse, picking only, on blocks of work we put together ourselves with
+a changing mix of goods. Where the mix is steady, a simple average does nearly as well. Details and limits:
+[docs/standards.md](docs/standards.md).
 
 ## What's inside
 
@@ -81,19 +88,19 @@ next day:
 ```
 | activity  | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |
 |-----------|-----------:|-------:|----------:|-------------:|----------:|------------:|--------------:|
-| receiving |     109.02 |  x1.11 |    120.52 |        17.72 |        18 |         0.0 |             0 |
-| putaway   |     199.22 |  x1.11 |    220.26 |        32.39 |        31 |         0.0 |            12 |
-| picking   |     265.35 |  x1.09 |    288.65 |        42.44 |        39 |         0.0 |            14 |
-| packing   |     166.58 |  x1.09 |    180.91 |         26.6 |        25 |         0.0 |             7 |
-| loading   |      98.41 |  x1.09 |    107.12 |        15.75 |        15 |         0.0 |             1 |
+| receiving |     110.29 |  x1.15 |    126.90 |        18.65 |        18 |         0.0 |             1 |
+| putaway   |     201.60 |  x1.15 |    231.49 |        34.05 |        32 |         0.0 |            11 |
+| picking   |     265.35 |  x1.09 |    289.90 |        42.63 |        39 |         0.0 |            14 |
+| packing   |     166.58 |  x1.09 |    181.91 |        26.75 |        25 |         0.0 |             7 |
+| loading   |      98.41 |  x1.09 |    107.73 |        15.84 |        16 |         0.0 |             1 |
 
-Core coverage 95.3% (work done by the permanent team in normal hours)
+Core coverage 94.3% (work done by the permanent team in normal hours)
 
 | department | workload h | headcount | from other depts | overtime h | flex h |
 |------------|-----------:|----------:|-----------------:|-----------:|-------:|
-| Bulky      |     247.62 |        36 |                0 |        0.0 |    0.0 |
-| Furniture  |     349.73 |        47 |                5 |      32.43 |    0.0 |
-| Home Goods |     320.11 |        45 |                2 |      10.28 |    0.0 |
+| Bulky      |     257.16 |        38 |                0 |       0.26 |    0.0 |
+| Furniture  |     354.90 |        47 |                5 |      37.28 |    0.0 |
+| Home Goods |     325.87 |        45 |                2 |      16.14 |    0.0 |
 ```
 
 (Headcount can sit just under required FTE because faster workers carry more
@@ -146,8 +153,9 @@ how fast each person works.
 sca template --out my-site          # example export, mapping.json, shifts template
 # edit my-site/mapping.json so "columns" names the headers in your WMS export
 sca import my_task_export.csv --mapping my-site/mapping.json --actual-shifts shifts_we_ran.csv
-sca backtest                        # our plan vs what you actually ran, last 28 days
-sca plan                            # plan the next day
+sca standards --test                # do detailed standards beat a plain average on your data?
+sca backtest                        # our plan vs a simple rule and what you ran, last 28 days
+sca plan --known tomorrow.csv       # plan the next day from booked orders, backlog and the forecast
 ```
 
 What you need:
@@ -157,11 +165,14 @@ What you need:
   class are optional; SKU class can be derived from item cube or weight.
   Coded task types (`PCK`, `RCV`, ...) are translated by the mapping.
 - **Optional: the shifts you actually ran** (date, activity, headcount), so the
-  backtest can compare. Without it you still get standards and plans.
+  backtest can compare them too. Without it the plan is still compared with a simple rule.
+- **Optional: what you already know about tomorrow.** Booked orders, expected receipts and backlog, in one
+  small file (`known_work_template.csv` from `sca template`). The forecast then only fills what is not booked
+  yet. See [docs/data-format.md](docs/data-format.md#known-work-for-the-day-optional).
 
 The import report says exactly what was kept, what was dropped and why
-(missing times, durations over the limit, unknown task types, rates more than
-10x off the median), and warns about thin data. Details in
+(missing times, durations over the limit, unknown task types, impossible speeds),
+how much logged time went with it, and warns about thin data. Details in
 [docs/data-format.md](docs/data-format.md).
 
 **Closed days, promotions and holidays.** Weekdays the site never works are planned as
@@ -177,15 +188,22 @@ forecast until the calendar confirms it. Results on real data are in
 ### Backtest
 
 For each past day, the planner only sees history before that day. It compares
-three headcounts per activity: what it would have planned, what the work that
-actually arrived needed at standard pace, and what you ran. On the demo site,
+its headcount per activity with what the day needed, with the shifts you ran, and with
+the rule a manager could use without it: the average of the last four same weekdays at one rate, given
+the same safety margin. If your log holds every task, "needed" is the time really logged. On the demo site,
 which staffs from last week's volume plus 8%, a 28-day backtest looks like:
 
 | | over-staffed (person-days) | short-staffed (person-days) | days short |
 |---|---:|---:|---:|
 | shifts the site ran | 323.8 | 78.4 | 14 |
+| simple rule, same safety margin | 369.0 | 23.4 | 6 |
 | plan straight to the forecast | 131.0 | 122.5 | 15 |
 | plan with the default safety margin (cover 80% of days) | 395.1 | 17.5 | 4 |
+
+**Read that honestly:** the plan and the simple rule are close here, because the demo's mix of goods
+never changes. The plan pulls ahead when the mix moves, and when it is told what is already booked. On four
+synthetic sites with a complete log (28 days each), knowing the day's outbound orders the evening before cut surplus from 112 to
+100 person-days on average (simple rule: 117), with 1 to 2 short person-days in all three cases.
 
 A forecast is a middle guess, so planning exactly to it leaves the floor short
 on roughly every other day. The **safety margin** lifts each activity's hours
@@ -292,8 +310,10 @@ Then ask things like:
 | `import_history` | Import | cleans your task export, derives volumes and roster, writes a report |
 | `backtest_plan` | Backtest | plan vs needed vs actually ran, over past days |
 | `check_data` | Data | checks input files, flags missing columns and bad rows |
-| `estimate_standards` | Standards | minutes per unit by activity, department, SKU class (partial pooling) |
+| `estimate_standards` | Standards | time per task and per unit by activity, department, SKU class (partial pooling) |
+| `check_standards` | Standards | tests the standards against plain averages on your newest days |
 | `forecast_volume` | Volume | units in and out for a date, with a 21-day backtest |
+| `add_known_work` | Planning | booked orders, expected receipts and backlog for a day, used by the plan and re-plans |
 | `size_core_team` | Workforce | permanent headcount per department, cross-training, rest days, options compared |
 | `plan_day` | Planning | workload hours and worker assignments (OR-Tools CP-SAT), across departments, then overtime and flex |
 | `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
@@ -327,14 +347,14 @@ Then ask things like:
   Coordinator runs the daily cycle and writes the report.
 ```
 
-- **Standards**: each cell's minutes per unit is pulled toward the same
+- **Standards**: a fixed time per task plus a time per unit when task counts are known, minutes per unit when not. Each cell is pulled toward the same
   activity and SKU class in other departments, by `n / (n + k)`, with `k`
   estimated from the data. Cells with lots of tasks keep their own rate;
   sparse cells borrow strength.
 - **Forecast**: day-of-week profile over the last 8 weeks, times the recent
   2-week level. Simple on purpose, with a backtest so you can prove a better
   model beats it.
-- **Plan**: workload hours = units × minutes per unit ÷ 60. Each worker brings
+- **Plan**: workload hours = tasks × minutes per task + units × minutes per unit, ÷ 60. Each worker brings
   `(shift − breaks) × utilisation ÷ personal speed factor` hours. CP-SAT covers
   the workload with as few people as possible, only on activities they are
   trained for, preferring their primary activity.
@@ -372,12 +392,12 @@ sca demo                  generate DC-01 and plan the next day
 sca generate --days 180   generate synthetic data only
 sca template [--out DIR]  write an example export, mapping and shifts template
 sca import EXPORT.csv --mapping mapping.json [--actual-shifts S.csv] [--roster R.csv] [--volumes V.csv]
-sca backtest [--days 28]  compare the plan with the shifts you ran
+sca backtest [--days 28]  compare the plan with a simple rule and the shifts you ran
 sca calendar [--country IN] [--period year_end=12-29:01-03] [--month-start]
 sca size [--growth 5] [--flex-max 15] [--overtime-max 0.15] [--shift-cost 120]
                           permanent team per department, cross-training, rest days
-sca plan [--date D] [--absent W001 W002] [--json]
-sca standards             estimate and print standards
+sca plan [--date D] [--known FILE] [--absent W001 W002] [--json]
+sca standards [--test]    estimate standards, or test them against plain averages
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
 sca cost demo             cost to serve on a fictional company with known true costs
@@ -408,7 +428,10 @@ pytest
 - [x] Backtest against the shifts you actually ran
 - [x] Pack layer so other domains can plug into the same server
 - [x] Permanent team sizing, cross-training and rest days; cross-department daily plan
-- [ ] Safety-margin setting tuned from the backtest
+- [x] Safety-margin setting tuned from the backtest
+- [x] Standards tested on real pick times; time per task plus time per unit
+- [x] Plan from booked orders, expected receipts and backlog
+- [ ] Standards tested on real days from one site, every activity
 - [x] Check a draft answer against the tool results (`check_answer`)
 - [x] Cost to serve per order, set up by questions
 - [x] Cost to serve: courier prices by weight and distance

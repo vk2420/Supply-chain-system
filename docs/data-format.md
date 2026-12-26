@@ -43,6 +43,7 @@ which is which.
   "default_department": "All",
   "default_sku_class": "standard",
   "max_task_minutes": 240,
+  "long_task_minutes": 30,
   "min_tasks_for_skill": 20
 }
 ```
@@ -56,6 +57,8 @@ which is which.
 - `sku_class_rule`: when there is no SKU class column, bin `sku_measure`.
   `bins` are the upper edges; there is one more label than bins.
 - `max_task_minutes`: longer tasks are treated as scanning errors and dropped.
+- `long_task_minutes`: a task over this length is also dropped when it took more than 10x the usual for its
+  size (scanner left on). Raise it if your report says much of the logged time was dropped.
 - `min_tasks_for_skill`: how many tasks of an activity make someone "trained".
 
 ### What the importer drops, and tells you about
@@ -63,8 +66,9 @@ which is which.
 - required fields empty or unreadable
 - activities not in `activity_flow`
 - durations missing, zero, negative or over `max_task_minutes`
-- minutes per unit more than 10x above or below the median for the same
-  activity, department and SKU class
+- tasks more than 10x faster than usual for that activity, department, SKU class and number of units
+- tasks more than 10x slower than that and over `long_task_minutes`. Shorter slow tasks stay, because
+  somebody worked that time. The report warns when the dropped tasks hold over 5% of the logged time
 
 It fails if more than half the rows are dropped (usually a wrong mapping), and
 warns when a cell has under 30 tasks or there are under 28 days of history.
@@ -72,7 +76,7 @@ Everything is written to `import_report.md`.
 
 ### Derived files
 
-- **volumes**: units per day, department and SKU class at the first inbound and
+- **volumes**: units and tasks per day, department and SKU class at the first inbound and
   first outbound activity. Pass `--volumes` to use your own instead.
 - **roster**: one row per person seen in the history. Skills are activities
   with at least `min_tasks_for_skill` tasks; `skill_factor` is their minutes
@@ -92,6 +96,32 @@ Everything is written to `import_report.md`.
 | paid_hours | number, optional | 279 |
 
 Pass it with `sca import ... --actual-shifts shifts.csv`.
+
+Without it, `sca backtest` still compares the plan with a simple rule.
+
+### Known work for the day (optional)
+
+Pass it with `sca plan --known tomorrow.csv`. It is kept for that day, so re-plans use it too;
+`sca plan --known none` forgets it. A row that cannot be read stops the plan instead of being skipped.
+
+| column | type | example |
+|---|---|---|
+| kind | `booked`, `final` or `backlog` | booked |
+| flow | `inbound` or `outbound`, for booked and final | outbound |
+| activity | for backlog: where it is waiting | packing |
+| department | same names as the task log | Furniture |
+| sku_class | optional: without it, split like the forecast | large |
+| units | number | 320 |
+| tasks | optional: order lines or pallets | 140 |
+| date | optional: default is the planned day | 2026-03-02 |
+
+- `booked`: due that day, but more may come. The forecast fills only the rest.
+- `final`: the whole flow of that department for the day. Replaces the forecast.
+- `backlog`: left over from earlier days. Added on top, from that activity onward: units waiting at
+  packing still need loading, but not picking.
+
+Do not list an order as both booked and backlog. Known work does not get the forecast's safety margin,
+only the smaller one the standards themselves have needed.
 
 ### Calendar (optional): closed days, promotions, holidays
 
@@ -129,6 +159,7 @@ confirms an unusual volume on that date as real. `sca calendar --country IN --pe
 | sku_class | text | small |
 | inbound_units | integer | 2900 |
 | outbound_units | integer | 2950 |
+| inbound_tasks, outbound_tasks | integer, optional: how many tasks the units came in | 410 |
 
 ### roster.csv
 

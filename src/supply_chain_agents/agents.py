@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import backtest, calendars, floor, forecast, importer, margin, planner, standards, workforce, workspace
+from . import (backtest, calendars, floor, forecast, importer, known_work, margin, planner, standards, standards_test,
+               workforce, worklog, workspace)
 
 
 @dataclass
@@ -83,11 +84,22 @@ class DataAgent:
                            f"{len(warnings)} issue(s) found in the input files.", info, warnings)
 
 
+def learn_standards() -> pd.DataFrame:
+    tasks, flows = workspace.load("task_log.csv"), workspace.activity_flows()
+    full = workspace.path("volumes.csv").exists() and worklog.is_complete(tasks, workspace.load("volumes.csv"), flows)
+    return standards.estimate_standards(tasks, flows=flows if full else None)
+
+
 class StandardsAgent:
     name = "standards"
 
+    def test(self, holdout_days: int = 28) -> AgentResult:
+        """Do these standards beat a plain average on days they have not seen?"""
+        r = standards_test.run(holdout_days)
+        return AgentResult(self.name, r["verdict"], r)
+
     def run(self) -> AgentResult:
-        std = standards.estimate_standards(workspace.load("task_log.csv"))
+        std = learn_standards()
         workspace.save(std, "standards.csv")
         pooled = std[std["source"] != "own data"]
         data = {"cells": int(len(std)), "pooling_k": float(std["k"].iloc[0]),
@@ -114,6 +126,14 @@ class VolumeAgent:
                             "backtest_last_21_days": forecast.backtest(vol, calendar=cal)}, fc.attrs["notes"])
 
 
+def logged_hours(flows: dict[str, str]) -> pd.Series | None:
+    """Hours really worked per day and activity, when the task log holds every task."""
+    if not (workspace.path("task_log.csv").exists() and workspace.path("volumes.csv").exists()):
+        return None
+    tasks = workspace.load("task_log.csv")
+    return worklog.hours(tasks) if worklog.is_complete(tasks, workspace.load("volumes.csv"), flows) else None
+
+
 class PlanningAgent:
     name = "planning"
 
@@ -124,17 +144,24 @@ class PlanningAgent:
         roster = workspace.load("roster.csv")
         flows = workspace.activity_flows()
         policy = margin.load_policy()
-        if not fc[["inbound_units", "outbound_units"]].to_numpy().any():
-            return self._closed(roster, flows, policy, absent, assumptions or planner.ShiftAssumptions())
         date = str(fc["date"].iloc[0]) if "date" in fc.columns and len(fc) else None
-        margins = (margin.for_day(date, std, policy, flows=flows) if date
+        fc, known, notes = known_work.apply(fc, known_work.for_date(date), std, flows)
+        if not fc[["inbound_units", "outbound_units"]].to_numpy().any() and known.empty:
+            return self._closed(roster, flows, policy, absent, assumptions or planner.ShiftAssumptions())
+        margins = (margin.for_day(date, std, policy, flows=flows, logged=logged_hours(flows)) if date
                    else margin.uplifts(pd.DataFrame(columns=["date", "activity", "ratio"]), "", margin.MarginPolicy(None), flows))
         uplift = {k: v["uplift"] for k, v in margins.items()}
+        if len(known):
+            # the volume is certain, the pace is not: known work gets the margin the standards themselves need
+            volumes = workspace.load("volumes.csv")
+            past = sorted(d for d in volumes["date"].unique() if d < date)[-policy.lookback_days:]
+            own = margin.uplifts(margin.standard_misses(volumes, std, flows, past, logged_hours(flows)), date, policy, flows)
+            known["uplift"] = known["activity"].map(lambda a: own[a]["uplift"])
         if "home_department" in roster.columns:
             plan = workforce.deploy_day(fc, std, roster, assumptions, workforce.load_policy(), absent, flows,
-                                        uplift=uplift)
+                                        uplift=uplift, known=known)
         else:
-            plan = planner.plan_day(fc, std, roster, assumptions, absent, flows, uplift=uplift)
+            plan = planner.plan_day(fc, std, roster, assumptions, absent, flows, uplift=uplift, known=known)
         s, a = plan["summary"], plan["assignments"]
         workspace.save(s, "plan_summary.csv")
         workspace.save(a, "plan_assignments.csv")
@@ -148,7 +175,7 @@ class PlanningAgent:
         text = (f"{int(s['headcount'].sum())} people planned for {s['workload_hours'].sum():.1f} standard hours "
                 f"({len(s.attrs['spare_workers'])} spare, {len(s.attrs['absent'])} absent).")
         data = {"summary": _records(s), "spare_workers": s.attrs["spare_workers"],
-             "absent": len(s.attrs["absent"]),
+             "absent": len(s.attrs["absent"]), "known_work": notes,
              "safety_margin": {"target_coverage": policy.target_coverage,
                                "lookback_days": policy.lookback_days, "by_activity": margins,
                                "how": "forecast hours x uplift; uplift = the forecast miss that "
@@ -166,14 +193,13 @@ class PlanningAgent:
 
     def _closed(self, roster, flows, policy, absent, assumptions) -> AgentResult:
         """No work forecast: nobody is rostered, and yesterday's plan files are not left behind."""
-        s = pd.DataFrame([{"activity": a, "forecast_hours": 0.0, "margin_uplift": 1.0, "workload_hours": 0.0,
+        s = pd.DataFrame([{"activity": a, "forecast_hours": 0.0, "margin_uplift": 1.0, "known_hours": 0.0, "workload_hours": 0.0,
                            "required_fte": 0.0, "headcount": 0, "capacity_hours": 0.0, "overtime_hours": 0.0,
                            "flex_hours": 0.0, "shortfall_hours": 0.0, "cross_trained_moves": 0} for a in flows])
         workspace.save(s, "plan_summary.csv")
         workspace.save(pd.DataFrame(columns=["worker_id", "activity", "capacity_hours", "primary_activity"]),
                        "plan_assignments.csv")
-        workspace.save(pd.DataFrame(columns=["activity", "department", "sku_class", "units", "min_per_unit", "hours",
-                                             "standard_source"]), "plan_workload.csv")
+        workspace.save(pd.DataFrame(columns=planner.WORKLOAD_COLUMNS), "plan_workload.csv")
         workspace.path("plan_by_department.csv").unlink(missing_ok=True)
         ids = roster["worker_id"].astype(str)
         away = set(absent or []) & set(ids)
@@ -197,7 +223,7 @@ class WorkforceAgent:
         policy = policy or workforce.load_policy()
         assumptions = assumptions or planner.ShiftAssumptions()
         std = (workspace.load("standards.csv") if workspace.path("standards.csv").exists()
-               else standards.estimate_standards(workspace.load("task_log.csv")))
+               else learn_standards())
         roster = workspace.load("roster.csv") if workspace.path("roster.csv").exists() else None
         volumes = workspace.load("volumes.csv")
         # a tenfold typing error on one day must not size the permanent team
@@ -269,7 +295,7 @@ class ExceptionsAgent:
         fc = workspace.load("forecast.csv")
         if volume_change_pct:
             mask = fc["department"] == department if department else slice(None)
-            for col in ["inbound_units", "outbound_units"]:
+            for col in [c for c in fc.columns if c.endswith(("_units", "_tasks"))]:
                 fc.loc[mask, col] = (fc.loc[mask, col] * (1 + volume_change_pct / 100)).round().astype(int)
         before = workspace.load("plan_summary.csv") if workspace.path("plan_summary.csv").exists() else None
         res = PlanningAgent().run(absent=absent, fc=fc)
@@ -302,9 +328,11 @@ class BacktestAgent:
 
     def run(self, window_days: int = 28) -> AgentResult:
         s = backtest.run(window_days)
-        summary = (f"Over {s['days']} days, the shifts you ran were {s['actual_over_person_days']} person-days over "
-                   f"and {s['actual_short_person_days']} short; this plan would have been "
-                   f"{s['plan_over_person_days']} over and {s['plan_short_person_days']} short.")
+        summary = (f"Over {s['days']} days this plan would have been {s['plan_over_person_days']} person-days over and "
+                   f"{s['plan_short_person_days']} short; a simple weekday average {s['rule_over_person_days']} over and "
+                   f"{s['rule_short_person_days']} short")
+        summary += (f"; the shifts you ran {s['actual_over_person_days']} over and {s['actual_short_person_days']} short."
+                    if s["actual_over_person_days"] is not None else ".")
         return AgentResult(self.name, summary, s)
 
 
@@ -329,11 +357,15 @@ class Coordinator:
                 lines.append(f"  - warning: {w}")
         plan = next((r for r in results if r.agent == "planning"), None)
         if plan:
-            lines += ["", "| activity | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |",
-                      "|---|---:|---:|---:|---:|---:|---:|---:|"]
+            lines += [f"  - {n}" for n in plan.data.get("known_work", [])]
+            known = bool(plan.data.get("known_work"))
+            lines += ["", "| activity | forecast h | margin | " + ("known h | " if known else "")
+                      + "planned h | required FTE | headcount | shortfall h | cross-trained |",
+                      "|---|" + "---:|" * (8 if known else 7)]
             for s in plan.data["summary"]:
                 lines.append(f"| {s['activity']} | {s['forecast_hours']} | x{s['margin_uplift']:.2f} | "
-                             f"{s['workload_hours']} | {s['required_fte']} | "
+                             + (f"{s['known_hours']} | " if known else "")
+                             + f"{s['workload_hours']} | {s['required_fte']} | "
                              f"{s['headcount']} | {s['shortfall_hours']} | {s['cross_trained_moves']} |")
             if "by_department" in plan.data:
                 lines += ["", f"**Core coverage {plan.data['core_coverage_pct']}%** (work done by the permanent team "
