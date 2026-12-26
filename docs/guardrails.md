@@ -20,12 +20,12 @@ The MCP server keeps the results of its last 50 tool calls in memory. `check_ans
 id out of a draft and looks each one up, with no language model involved. Rounding for display passes (260.4 as
 260). Sums and differences the assistant worked out itself do not: a tool has to return them.
 
-On the demo brief we planted 900 wrong numbers, each 1 to 20 off the true one (25 Dec 2026):
+On the demo brief we planted 900 wrong numbers, each 1 to 20 off the true one (26 Dec 2026):
 
 | planted error | caught |
 |---|---:|
-| wrong headcount, activity named | 227 of 300 |
-| wrong order quantity, SKU named | 292 of 300 |
+| wrong headcount, activity named | 237 of 300 |
+| wrong order quantity, SKU named | 299 of 300 |
 | wrong total headcount, nothing named | 281 of 300 |
 
 The misses are wrong numbers that also appear elsewhere in the same row or results.
