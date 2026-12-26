@@ -24,6 +24,7 @@ import pandas as pd
 
 GROUP = ["department", "sku_class"]
 FLOWS = ["inbound_units", "outbound_units"]
+TASKS = {"inbound_tasks": "inbound_units", "outbound_tasks": "outbound_units"}  # optional: how many tasks the units came in
 
 HIGH, LOW = 5.0, 0.1      # times the usual same-weekday volume that count as suspect
 MIN_USUAL = 20            # below this many units a day, swings are normal
@@ -59,18 +60,19 @@ class History:
     """Volumes as (day x group) arrays, built once and reused for many target dates."""
 
     def __init__(self, volumes: pd.DataFrame, calendar: pd.DataFrame | None = None):
-        v = volumes[GROUP + FLOWS].assign(date=pd.to_datetime(volumes["date"]))
+        self.tasks = [t for t in TASKS if t in volumes.columns and volumes[t].notna().all()]
+        v = volumes[GROUP + FLOWS + self.tasks].assign(date=pd.to_datetime(volumes["date"]))
         if v.empty:
             raise ValueError("volumes.csv has no rows")
         self.calendar = read_calendar(calendar)
         self.days = pd.date_range(v["date"].min(), v["date"].max(), freq="D")
-        g = v.groupby(["date"] + GROUP)[FLOWS].sum().reset_index()
+        g = v.groupby(["date"] + GROUP)[FLOWS + self.tasks].sum().reset_index()
         self.groups = g[GROUP].drop_duplicates().sort_values(GROUP).reset_index(drop=True)
         col = pd.MultiIndex.from_frame(self.groups).get_indexer(pd.MultiIndex.from_frame(g[GROUP]))
         row = (g["date"] - self.days[0]).dt.days.to_numpy()
         shape = (len(self.days), len(self.groups))
         self.units = {}
-        for f in FLOWS:
+        for f in FLOWS + self.tasks:
             self.units[f] = np.zeros(shape)
             self.units[f][row, col] = g[f].to_numpy(float)
         self.first = np.full(shape[1], shape[0])
@@ -81,7 +83,8 @@ class History:
         self.open = (sum(self.units[f].sum(1) for f in FLOWS) > 0) & np.array([c.get("closed") is not True for c in cal])
         self.dow = self.days.day_of_week.to_numpy()
         self.dept = self.groups["department"].to_numpy()
-        self.by_dept = {f: {d: self.units[f][:, self.dept == d].sum(1) for d in np.unique(self.dept)} for f in FLOWS}
+        self.by_dept = {f: {d: self.units[f][:, self.dept == d].sum(1) for d in np.unique(self.dept)}
+                        for f in FLOWS + self.tasks}
 
     def position(self, date) -> int:
         """How many days of history lie before `date`."""
@@ -156,7 +159,7 @@ def trend_trust(total: np.ndarray, is_open: np.ndarray, last: int, weeks: int = 
 
 def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
              calendar: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Units per department and SKU class for one day. ``.attrs`` holds ``closed`` and ``notes``."""
+    """Units (and tasks, when volumes has them) per department and SKU class for one day. ``.attrs`` holds ``closed`` and ``notes``."""
     h = volumes if isinstance(volumes, History) else History(volumes, calendar)
     target = pd.Timestamp(target_date).normalize()
     n = h.position(target)
@@ -189,14 +192,14 @@ def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
     learn = learn[h.open[learn]]
     bad = [] if closed else h.suspects(n)
     event = plan.get("event")
-    for f in FLOWS:
+    for f in FLOWS + h.tasks:
         if closed:
             out[f] = 0
             continue
         x = h.units[f][:n].copy()
         x[np.arange(n)[:, None] < h.first[None, :]] = np.nan
         for b in bad:
-            if b["flow"] == f:
+            if b["flow"] == TASKS.get(f, f):
                 x[(pd.Timestamp(b["date"]) - h.days[0]).days, h.dept == b["department"]] = np.nan
         for e in {e for e in h.event[learn] if e}:   # bring event days back to an ordinary day first
             k, _ = h.event_factors(e, f, n)
@@ -218,10 +221,10 @@ def forecast(volumes: pd.DataFrame | History, target_date: str, weeks: int = 8,
             if k is not None:
                 y = y * k
                 total = np.nan_to_num(day)[active]
-                if total.sum() > 0:
+                if total.sum() > 0 and f in FLOWS:
                     notes.append(f"{event}: {f.split('_')[0]} x{np.average(k[active], weights=total):.2f} "
                                  f"on an ordinary {name}, learned from {days} past day(s)")
-            elif h.units[f][win].any():
+            elif h.units[f][win].any() and f in FLOWS:
                 notes.append(f"no past '{event}' day with usable history, so {f.split('_')[0]} is planned as an ordinary {name}")
         out[f] = np.round(y[active]).astype(int)
     out.attrs.update({"closed": closed, "notes": notes})
