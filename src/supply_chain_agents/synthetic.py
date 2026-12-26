@@ -235,3 +235,19 @@ def write(data: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, str]:
         df.to_csv(p, index=False)
         paths[key] = str(p)
     return paths
+
+
+def sku_sales(items: int = 40, days: int = 120, seed: int = 11, location: str = "DC-01") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Daily sales of fictional SKUs from one warehouse, and a stock file that leaves some of them low."""
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range("2026-01-05", periods=days)
+    dow = np.array([1.05, 1.0, 1.0, 1.02, 1.1, 0.95, 0.88])[dates.day_of_week]
+    base = rng.lognormal(2.5, 0.9, items)                                  # long tail of SKUs
+    qty = rng.poisson(rng.gamma(4.0, base[:, None] * dow / 4.0))           # over-dispersed daily demand
+    ids = [f"SKU-{i:03d}" for i in range(items)]
+    sales = pd.DataFrame({"date": np.tile(dates.date.astype(str), items), "item": np.repeat(ids, days),
+                          "location": location, "qty": qty.ravel()})
+    mean = qty.mean(axis=1)
+    stock = pd.DataFrame({"item": ids, "location": location, "on_hand": np.round(mean * rng.uniform(1, 20, items)),
+                          "on_order": np.where(rng.random(items) < 0.2, np.round(mean * 3), 0)})
+    return sales, stock

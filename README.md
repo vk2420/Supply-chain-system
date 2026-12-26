@@ -9,14 +9,16 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.7). Four packs: warehouse labour (runs end to end on a
+> Status: early (v0.8). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, backtests against the shifts
 > you ran, sizes the permanent team per department and deploys it across
 > departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
 > EOQ, fill-rate safety stock, trained and tested on public Kaggle sales
-> data), quick commerce (lost sales to stockouts, forecast, SKU calls,
-> tested on FreshRetailNet-50K), and cost to serve (what each order costs,
-> experimental, not proven on real costs). No company data is included in this repository.
+> data), and cost to serve (what each order costs, experimental, not proven on
+> real costs). No company data is included in this repository.
+>
+> Selling through dark stores? Quick commerce now has its own repository:
+> [Quick-commerce-for-all](https://github.com/vk2420/Quick-commerce-for-all).
 
 ## Why
 
@@ -42,7 +44,7 @@ any MCP client.
 | Labour: daily plan | How many people do I need tomorrow, in which activity? | available (`sca plan`) |
 | Labour: core team sizing | How many permanent people per department, and whom to cross-train? | available (`sca size`) |
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
-| Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | available (`sca qcom`) |
+| Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | moved to [Quick-commerce-for-all](https://github.com/vk2420/Quick-commerce-for-all) |
 | Cost to serve | What does each order really cost, and which ones lose money? | experimental (`sca cost`), do not rely on single-order costs |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
 
@@ -59,18 +61,16 @@ uv tool install git+https://github.com/vk2420/Supply-chain-system
 sca brief --demo
 ```
 
-`sca brief --demo` builds a fictional warehouse and a fictional snack brand and
-prints a one-page **daily brief**: tomorrow's headcount per activity, today's
-reorders and the dark-store SKUs most likely to run out tomorrow, each line with the
-numbers that produced it:
+`sca brief --demo` builds a fictional warehouse and prints a one-page **daily
+brief**: tomorrow's headcount per activity and today's reorders, each line with
+the numbers that produced it:
 
 ```
-- People: 128 on shift for 2026-05-05 (planned to cover 80% of days), 2 spare.
-- Reorders: 18 lines, 6,701 units; 18 have less cover than the 3-day lead time.
-- Stockout risks: 52 store-SKUs most likely to lose sales tomorrow (top 5%); 1,046 units (5% of demand) lost this week.
+- People: 130 on shift for 2026-05-05 (planned to cover 80% of days), 0 spare.
+- Reorders: 3 lines, 1,081 units; 3 have less cover than the 3-day lead time.
 
-| picking | 40 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
-            x1.09 safety margin -> 289 h / 6.8 h per person; 15 borrowed from another activity; 16 h overtime |
+| picking | 39 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
+            x1.09 safety margin -> 290 h / 6.8 h per person; 14 borrowed from another activity; 21 h overtime |
 ```
 
 See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
@@ -229,31 +229,6 @@ bigger, but that says more about the rule than about this planner.
 On the retail data it hits whatever target it is given on the unseen year:
 95.0%, 98.1%, 99.1% and 99.6% for targets of 95, 98, 99 and 99.5%.
 
-## Quick commerce
-
-For brands selling through dark stores (Blinkit, Zepto, Swiggy Instamart and
-the like): how many sales stockouts cost you, what demand really was, the
-store x SKU pairs most likely to run out tomorrow, a forecast per store, and a
-keep / fix / grow call per SKU with the numbers behind it. There is no cut call:
-on open data most SKUs it flagged grew the next month.
-
-```bash
-sca qcom demo                       # fictional snack brand, no data or keys needed
-sca qcom analyse sales.csv          # date, store, product, units (+ oos_hours, discount, ...)
-```
-
-Tested on [FreshRetailNet-50K](https://arxiv.org/abs/2505.16319) (50,000 SKU ×
-store series, 898 front warehouses, hourly stock status; files not included).
-See [docs/quick-commerce.md](docs/quick-commerce.md) for the method and all
-results.
-
-| check | sales taken as demand | this pack |
-|---|---|---|
-| 20,000 stocked days with the evening hidden: error in the day's demand | 26.8% WAPE, −26.8% bias | 16.4% WAPE, −0.2% bias |
-| next day's sales per store, all SKUs, one day ahead | 13.4% WAPE (last 7 days' mean) | 8.6% WAPE |
-| next day's sales per SKU and store | 34.6% WAPE | 32.3% WAPE (boosted trees reached 30.5% in an independent check); per store 8.6% vs 13.4%, so plan on store totals |
-| stockout risk list, 5% of pairs: ran out next day / share of lost units caught | 69% / 20% (ran out yesterday, biggest sellers first) | 73% / 20% |
-
 ## Cost to serve (experimental)
 
 What an order costs across warehouse work, stock and delivery, to the
@@ -326,15 +301,11 @@ Then ask things like:
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
 | `safety_margin_tradeoff` | Backtest | over vs short staffing at several safety margins |
 | `set_safety_margin` | Planning | target share of days covered, or from the cost of short vs surplus |
-| `daily_brief` | Coordinator | headcount, reorders and stockout risks in one page, each with its reason |
+| `daily_brief` | Coordinator | headcount and reorders in one page, each with its reason |
 | `backtest_replenishment` | Replenishment | trains on one year of sales, tests every policy on the next |
 | `plan_replenishment` | Replenishment | min, max, safety stock, EOQ per SKU; order proposal from a stock file |
 | `single_sku_policy` | Replenishment | EOQ, safety stock, reorder point and min-max for one SKU |
-| `qcom_demo` | Quick commerce | the whole pack on a fictional brand, graded against hidden demand |
-| `qcom_analyse` | Quick commerce | lost sales, availability, forecast backtest and SKU calls, with receipts |
-| `qcom_sku` | Quick commerce | one SKU's scorecard row, call and reason |
 | `check_answer` | all packs | finds numbers, dates and ids in a draft answer that no tool returned, or that belong to another item |
-| `qcom_where_lost` | Quick commerce | dark stores or cities losing the most units |
 | `cost_setup_next` | Cost to serve | the next setup question to ask, with its allowed answers |
 | `cost_setup_answer` | Cost to serve | checks and saves the user's answer |
 | `cost_setup_review` | Cost to serve | the saved answers, and what is unknown or unanswered |
@@ -386,8 +357,9 @@ your MCP client sends tool output to its own model.
 ## Domain packs
 
 The MCP server loads tools from **packs**. Warehouse labour is the first one,
-inventory replenishment the second, quick commerce the third, cost to serve the
-fourth.
+inventory replenishment the second, cost to serve the third. Quick commerce
+lives in [its own repository](https://github.com/vk2420/Quick-commerce-for-all) and can be
+installed next to this one.
 The shared core (column mapping, validation, import reports, the MCP server)
 knows nothing about warehouses, so a later pack for buying, selling or
 merchandising can reuse it and show up in the same server once installed. See
@@ -408,8 +380,6 @@ sca plan [--date D] [--absent W001 W002] [--json]
 sca standards             estimate and print standards
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
-sca qcom demo             quick commerce on a fictional snack brand
-sca qcom analyse SALES.csv [--products P.csv] [--eval EVAL.parquet] [--sample N]
 sca cost demo             cost to serve on a fictional company with known true costs
 sca cost setup [--answer QUESTION=VALUE ...] [--reset]
 sca cost template [--out DIR]

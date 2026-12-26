@@ -27,7 +27,7 @@ from .core import Field, Schema, ValidationReport, apply_mapping, validate
 SALES = Schema("sales_history", [
     Field("date", "date", description="day of the sale or order line", example="2026-03-01"),
     Field("item", description="SKU or product code", example="SKU-001"),
-    Field("location", required=False, description="store, warehouse or dark store; default ALL", example="WH-1"),
+    Field("location", required=False, description="store or warehouse; default ALL", example="WH-1"),
     Field("qty", "float", min_value=0, description="units demanded (returns below 0 are dropped)", example="12"),
     Field("unit_cost", "float", required=False, min_value=0, description="optional cost per unit", example="4.5"),
 ])

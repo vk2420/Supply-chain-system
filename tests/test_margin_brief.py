@@ -1,8 +1,9 @@
 import json
 
 import pandas as pd
+import pytest
 
-from supply_chain_agents import backtest, brief, margin, synthetic
+from supply_chain_agents import backtest, brief, cli, margin, synthetic
 from supply_chain_agents.agents import Coordinator
 from supply_chain_agents.packs import available
 
@@ -54,11 +55,11 @@ def test_plan_applies_saved_margin(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "labour_policy.json").read_text())["target_coverage"] == 0.95
 
 
-def test_demo_brief_has_three_sections_with_reasons(tmp_path, monkeypatch):
+def test_demo_brief_has_both_sections_with_reasons(tmp_path, monkeypatch):
     monkeypatch.setenv("SCA_HOME", str(tmp_path))
     out = brief.demo()
-    assert out["sections"] == ["people", "risks", "reorders"]
-    for sec in ("people", "risks", "reorders"):
+    assert out["sections"] == ["people", "reorders"]
+    for sec in ("people", "reorders"):
         assert out[sec]["rows"], sec
         assert all(r["because"] for r in out[sec]["rows"])
     assert out["people"]["headcount"] > 0
@@ -69,7 +70,16 @@ def test_brief_skips_what_it_has_no_data_for(tmp_path, monkeypatch):
     _demo(tmp_path, monkeypatch, days=60)
     out = brief.build()
     assert out["sections"] == ["people"]
-    assert "risks" in out["skipped"] and "reorders" in out["skipped"]
+    assert "reorders" in out["skipped"]
+
+
+def test_old_quick_commerce_users_are_told_where_it_went(tmp_path, monkeypatch, capsys):
+    _demo(tmp_path, monkeypatch, days=60)
+    (tmp_path / "brief.json").write_text(json.dumps({"qcom_sales": "old.csv"}))
+    assert "Quick-commerce-for-all" in brief.build()["skipped"]["stockout risks"]
+    with pytest.raises(SystemExit) as e:
+        cli.main(["qcom", "analyse", "sales.csv", "--json"])
+    assert e.value.code == 2 and "Quick-commerce-for-all" in capsys.readouterr().err
 
 
 def test_brief_and_margin_tools_registered():

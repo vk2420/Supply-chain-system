@@ -119,13 +119,13 @@ def ledger(demo):
 
 
 def test_true_answers_pass(ledger, demo):
-    p, r, k = demo["people"], demo["reorders"], demo["risks"]
+    p, r = demo["people"], demo["reorders"]
     row, order = p["rows"][2], r["rows"][0]
     good = [demo["report_markdown"], row["because"],
             f"You need {p['headcount']} people on {p['date']}, with {p['spare']} spare.",
             f"1. {row['activity'].title()}: {row['headcount']} people.",
             f"Order {order['order_qty']:,.0f} of {order['item']} for {order['location']}.",
-            f"About {k['lost_share_last7']:.0%} of demand was lost.", "Nothing needs a decision today."]
+            "Nothing needs a decision today."]
     for text in good:
         res = ledger.check(text)
         assert res["ok"], (text[:80], res["unsupported"][:3], res["misplaced"][:3])
@@ -133,7 +133,7 @@ def test_true_answers_pass(ledger, demo):
 
 def test_invented_values_are_caught(ledger, demo):
     p = demo["people"]
-    bad = [f"You need {p['headcount'] * 7 + 0.37} people.", "Order 98,765 units today.", "SNK-999 is out of stock.",
+    bad = [f"You need {p['headcount'] * 7 + 0.37} people.", "Order 98,765 units today.", "SKU-999 is out of stock.",
            "The plan is for 2031-01-01.", "Lost demand was 63.21%.", "Agency cost is 4321.5 a day."]
     for text in bad:
         res = ledger.check(text)
