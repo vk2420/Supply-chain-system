@@ -227,3 +227,52 @@ def test_generating_the_demo_keeps_your_own_setup(tmp_path):
     (tmp_path / "floor_setup.json").write_text(json.dumps(SETUP))
     synthetic.write(synthetic.generate(synthetic.WarehouseConfig(days=10)), tmp_path)
     assert json.loads((tmp_path / "floor_setup.json").read_text()) == SETUP
+
+
+def _plan(setup, evening=6, flex=0):
+    """12 people, one step, 40 h of work of which half is released at 14:00 and due at 22:00."""
+    from supply_chain_agents import workforce
+    n = 12
+    roster = pd.DataFrame({"worker_id": [f"W{i:02d}" for i in range(n)], "primary_activity": "picking", "skills": "picking", "skill_factor": 1.0,
+                           "home_department": "A", "departments": "A", "shift": ["evening"] * evening + ["day"] * (n - evening)})
+    std = pd.DataFrame({"activity": ["picking"], "department": "A", "sku_class": "x", "min_per_unit": 1.0})
+    fc = pd.DataFrame({"department": ["A"], "sku_class": "x", "inbound_units": 0, "outbound_units": 2400})
+    policy = workforce.WorkforcePolicy(flex_max_people=flex, overtime_max_share=0.0)
+    return workforce.deploy_day(fc, std, roster, ShiftAssumptions(8, 0, 1.0), policy, flows={"picking": "outbound"}, setup=setup)
+
+
+PLAN_SETUP = {"shifts": {"day": ["06:00", "14:00"], "evening": ["14:00", "22:00"]},
+              "cutoffs": [{"name": "truck", "flow": "outbound", "time": "22:00", "share": 1.0}],
+              "release": {"outbound": {"06:00": 0.5, "13:59": 0.5, "14:00": 1.0}}}
+
+
+def test_daily_plan_puts_enough_people_on_the_late_shift():
+    setup = floor.Setup.from_dict(PLAN_SETUP)
+    plan = _plan(setup)
+    shifts = plan["by_shift"].iloc[0]
+    assert shifts["evening"] >= 3 and shifts["day"] + shifts["evening"] == 5 and plan["summary"]["shortfall_hours"].sum() == 0
+    # with two people in the evening, 16 of the 20 late hours can be done (and a minute's work by the day shift)
+    short = _plan(setup, evening=2)
+    assert short["summary"]["shortfall_hours"].sum() == pytest.approx(3.84, abs=0.02)
+    # over the whole day there would be enough, which is all the plan saw before
+    assert _plan(None, evening=2)["summary"]["shortfall_hours"].sum() == 0
+    helped = _plan(setup, evening=2, flex=2)
+    assert helped["summary"]["shortfall_hours"].sum() == 0 and helped["flex_shifts"][0]["to"] == 22
+
+
+def test_flex_people_count_in_the_hourly_view():
+    d = _day(flex={("A", "picking"): 4.0})
+    assert d.capacity()[:, 0].sum() == pytest.approx(4 * 8 + 4)
+    assert d.flex_cap[d.slot(13.0):, 0].sum() == pytest.approx(0)  # picking is due at 13:00
+
+
+def test_plan_says_when_shifts_are_not_used(site, monkeypatch, tmp_path):
+    from supply_chain_agents.agents import PlanningAgent
+    roster = workspace.load("roster.csv")
+    setup, notes = PlanningAgent._shifts(roster)
+    assert setup and "example times" in notes[0]
+    assert PlanningAgent._shifts(roster.drop(columns="shift"))[0] is None
+    with pytest.raises(ValueError, match="not in floor_setup.json"):
+        PlanningAgent._shifts(roster.assign(shift="night"))
+    monkeypatch.setenv("SCA_HOME", str(tmp_path))
+    assert PlanningAgent._shifts(roster) == (None, ["Shifts and truck cut-offs are not in this plan. `sca shift setup` adds them."])

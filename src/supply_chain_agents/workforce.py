@@ -355,11 +355,13 @@ def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
                assumptions: planner.ShiftAssumptions | None = None, policy: WorkforcePolicy | None = None,
                absent: list[str] | None = None, flows: dict[str, str] | None = None,
                time_limit_s: float = 8.0, uplift: dict[str, float] | None = None,
-               known: pd.DataFrame | None = None) -> dict:
+               known: pd.DataFrame | None = None, setup=None) -> dict:
     """Put the core team that turned up where the work is, then add overtime and flex hours.
 
     uplift: {activity: factor} safety margin on forecast hours (see margin.py), as in planner.plan_day.
     known: certain work, see planner.workload.
+    setup: floor.Setup with shifts and cut-offs. With it, enough people have to be there at the right hours, not only
+    enough over the day, and shortfall_hours is the work that would miss a cut-off or not be done at all.
     """
     a_ = assumptions or planner.ShiftAssumptions()
     p = policy or WorkforcePolicy()
@@ -384,17 +386,33 @@ def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
                     x[w.worker_id, d, a] = m.NewBoolVar("")
                     cap[w.worker_id, d] = int(round(ph * eff / w.skill_factor * scale))
         m.AddAtMostOne(v for (wid, _, _), v in x.items() if wid == w.worker_id)
+    shift = dict(zip(workers["worker_id"], workers["shift"].astype(str))) if setup else {}
+    shifts = list(setup.shifts) if setup else [None]
+    windows: dict[tuple[str, str], list] = {c: [] for c in need}
+    flex_times: dict[tuple[str, str], tuple[float, float]] = {}
+    if setup:
+        for d in dict.fromkeys(d for d, _ in need):
+            for flow in dict.fromkeys(flows.values()):
+                steps = [a for a in flows if flows[a] == flow and need.get((d, a), 0) > 0]
+                for w in setup.windows(steps, flow, d, p.overtime_max_share):
+                    windows[d, w.activity].append(w)
+                    flex_times[d, w.activity] = w.flex_shift
     ot_pp = int(round(p.overtime_max_share * ph * scale))
     short, ot, fx = {}, {}, {}
     for c, hrs in need.items():
         n = int(round(hrs * scale))
         short[c] = m.NewIntVar(0, n, "")
-        ot[c] = m.NewIntVar(0, n, "")
+        by_shift = {s: m.NewIntVar(0, n, "") for s in shifts}
+        ot[c] = sum(by_shift.values())
         fx[c] = m.NewIntVar(0, n, "")
-        in_cell = [v for (wid, d, a), v in x.items() if (d, a) == c]
-        m.Add(ot[c] <= ot_pp * sum(in_cell))
-        m.Add(sum(cap[wid, d] * v for (wid, d, a), v in x.items() if (d, a) == c)
-              + ot[c] + fx[c] + short[c] >= n)
+        in_cell = [(wid, v) for (wid, d, a), v in x.items() if (d, a) == c]
+        for s in shifts:
+            m.Add(by_shift[s] <= ot_pp * sum(v for wid, v in in_cell if s is None or shift[wid] == s))
+        m.Add(sum(cap[wid, c[0]] * v for wid, v in in_cell) + ot[c] + fx[c] + short[c] >= n)
+        for w in windows[c]:  # in thousandths, because a window holds part of a shift
+            m.Add(sum(int(1000 * w.on_shift[shift[wid]]) * cap[wid, c[0]] * v for wid, v in in_cell)
+                  + sum(int(1000 * w.overtime[s]) * by_shift[s] for s in shifts)
+                  + int(1000 * w.flex) * fx[c] + 1000 * short[c] >= int(1000 * w.share * n))
     m.Add(sum(fx.values()) <= int(p.flex_max_people * ph * p.flex_efficiency * scale))
     primary = dict(zip(workers["worker_id"], workers["primary_activity"]))
     moved = sum(v for (wid, d, _), v in x.items() if d != home[wid])
@@ -437,7 +455,14 @@ def deploy_day(fc: pd.DataFrame, standards: pd.DataFrame, roster: pd.DataFrame,
     moves = adf[adf["department"] != adf["home_department"]][["worker_id", "home_department", "department", "activity"]]
     summary.attrs.update({"solver_status": solver.StatusName(status), "spare_workers": spare,
                           "absent": sorted(absent)})
-    return {"workload": wl, "summary": summary, "assignments": adf, "by_department": cdf,
+    by_shift, flex_shifts = None, []
+    if setup:
+        adf["shift"] = adf["worker_id"].map(shift)
+        by_shift = (adf.groupby(["activity", "shift"]).size().unstack(fill_value=0).reindex(index=order, columns=shifts, fill_value=0)
+                    .rename_axis(columns=None).reset_index())
+        flex_shifts = [{"department": d, "activity": a, "hours": solver.Value(fx[d, a]) / scale, "from": t[0], "to": t[1]}
+                       for (d, a), t in flex_times.items() if solver.Value(fx[d, a]) > 0]
+    return {"workload": wl, "summary": summary, "assignments": adf, "by_department": cdf, "by_shift": by_shift, "flex_shifts": flex_shifts,
             "moves": moves, "assumptions": a_, "policy": p,
             "core_coverage_pct": round(100 * max(total - extra, 0) / total, 1) if total else 100.0,
             "flex_people": math.ceil(float(cdf["flex_hours"].sum()) / (ph * p.flex_efficiency) - 1e-9)}

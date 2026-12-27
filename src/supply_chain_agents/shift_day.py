@@ -36,22 +36,25 @@ def build(d: dict) -> floor.Day:
     """The day with every recorded move applied."""
     day = floor.Day(floor.Setup.load(), pd.DataFrame(d["workload"]), pd.DataFrame(d["assignments"]), pd.DataFrame(d["roster"]),
                     d["flows"], cross_efficiency=d["cross_efficiency"],
-                    overtime={(o["department"], o["activity"]): o["overtime_hours"] for o in d["overtime"]})
+                    overtime={(o["department"], o["activity"]): o["overtime_hours"] for o in d["overtime"]},
+                    flex={(o["department"], o["activity"]): o["flex_hours"] for o in d["overtime"]} if d.get("flex", True) else {})
     for m in d["moves"]:
         cell = None if m["to_activity"] is None else (m["to_department"], m["to_activity"])
         day.move(m["worker_id"], day.setup.hour(m["at"]), cell, day.setup.hour(m["until"]) if m.get("until") else None)
     return day
 
 
-def start(absent: list[str] | None = None) -> dict:
-    """Take today's plan, place people by shift so the cut-offs can be met, and write the hourly plan."""
+def start(absent: list[str] | None = None, flex: bool = True) -> dict:
+    """Take today's plan, place people by shift so the cut-offs can be met, and write the hourly plan.
+
+    flex=False: the flex people in the plan did not come."""
     wl, team, roster = (workspace.load(f) for f in ("plan_workload.csv", "plan_assignments.csv", "roster.csv"))
     fc = workspace.load("forecast.csv")
     by_dept = workspace.load("plan_by_department.csv") if workspace.path("plan_by_department.csv").exists() else pd.DataFrame()
-    cols = ["department", "activity", "overtime_hours"]
+    cols = ["department", "activity", "overtime_hours", "flex_hours"]
     d = {"date": str(fc["date"].iloc[0]), "flows": workspace.activity_flows(), "workload": _records(wl), "assignments": _records(team),
          "roster": _records(roster), "overtime": _records(by_dept[cols]) if len(by_dept) and "department" in team.columns else [],
-         "cross_efficiency": workforce.load_policy().cross_efficiency, "moves": [], "counts": [], "checks": []}
+         "cross_efficiency": workforce.load_policy().cross_efficiency, "flex": flex, "moves": [], "counts": [], "checks": []}
     ids = set(roster["worker_id"].astype(str))
     unknown = sorted(set(absent or []) - ids)
     if unknown:
@@ -61,7 +64,9 @@ def start(absent: list[str] | None = None) -> dict:
     day = build(d)
     notes = _notes(day)
     if len(by_dept) and by_dept["flex_hours"].sum() > 0.5:
-        notes.append(f"the plan counts on {by_dept['flex_hours'].sum():.1f} h from flex people; they are not in the hourly view")
+        hours = f"{by_dept['flex_hours'].sum():.1f} h from flex people"
+        notes.append(f"The plan counts on {hours}, in the shift before each step's last cut-off. If they do not come, start with --no-flex."
+                     if flex else f"The plan counted on {hours}, who did not come.")
     st = floor.state(day, first)
     before = floor.board(day, st)
     moves = floor.suggest_moves(day, st, max_moves=max(20, len(day.workers) // 3))

@@ -18,7 +18,7 @@ INSTRUCTIONS = (
     "run_daily_cycle. Ask what is already booked for the day and what backlog is waiting, and pass it with add_known_work. Without data: generate_demo_warehouse first. For how many permanent "
     "people to keep, who to cross-train and rest days (monthly or quarterly) use size_core_team; "
     "the daily plan then deploys that fixed team across departments before using overtime or "
-    "flex people. During a shift: floor_setup (ask for shifts, cut-off times and when work is released, never guess them), start_shift once, then check_floor_pace each hour with the units done so far, and record_move for every move the supervisor really makes. Say who to move, until when and which cut-off it helps, and pass on what is still at risk. For absences or volume surprises use "
+    "flex people. The daily plan and the shift tools use floor_setup: shifts, cut-off times and when work is released. Set it before planning (ask the user, never guess). During a shift: start_shift once, then check_floor_pace each hour with the units done so far, and record_move for every move the supervisor really makes. Say who to move, until when and which cut-off it helps, and pass on what is still at risk. For absences or volume surprises use "
     "replan_exception. Ask about closed days, promotions and holidays: the forecast only knows the ones in "
     "calendar.csv (date, closed, event), plus weekdays the site never works. build_calendar adds a country's public holidays. Plans carry a safety margin (target share of days covered, default 80%); "
     "show safety_margin_tradeoff before changing it with set_safety_margin, and let the user pick the row."
@@ -103,10 +103,10 @@ def floor_setup(setup: dict | None = None) -> dict:
     return {"file": str(p), "saved": p.exists(), "setup": json.loads(p.read_text()) if p.exists() else floor.EXAMPLE_SETUP}
 
 
-def start_shift(absent_workers: list[str] | None = None) -> dict:
+def start_shift(absent_workers: list[str] | None = None, flex_people_came: bool = True) -> dict:
     """Start the day from the latest plan: place people by shift so the cut-offs can be met, and write an hourly plan
     (hourly_plan.csv). Starts the day again if one was running."""
-    return FloorAgent().start(absent_workers).to_dict()
+    return FloorAgent().start(absent_workers, flex_people_came).to_dict()
 
 
 def check_floor_pace(time: str, counts: list[dict] | None = None, counts_file: str | None = None,

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import (backtest, calendars, forecast, importer, known_work, margin, planner, shift_day, standards, standards_test,
+from . import (backtest, calendars, floor, forecast, importer, known_work, margin, planner, shift_day, standards, standards_test,
                workforce, worklog, workspace)
 
 
@@ -157,16 +157,18 @@ class PlanningAgent:
             past = sorted(d for d in volumes["date"].unique() if d < date)[-policy.lookback_days:]
             own = margin.uplifts(margin.standard_misses(volumes, std, flows, past, logged_hours(flows)), date, policy, flows)
             known["uplift"] = known["activity"].map(lambda a: own[a]["uplift"])
+        setup, shift_notes = self._shifts(roster)
         if "home_department" in roster.columns:
             plan = workforce.deploy_day(fc, std, roster, assumptions, workforce.load_policy(), absent, flows,
-                                        uplift=uplift, known=known)
+                                        uplift=uplift, known=known, setup=setup)
         else:
             plan = planner.plan_day(fc, std, roster, assumptions, absent, flows, uplift=uplift, known=known)
         s, a = plan["summary"], plan["assignments"]
         workspace.save(s, "plan_summary.csv")
         workspace.save(a, "plan_assignments.csv")
         workspace.save(plan["workload"], "plan_workload.csv")
-        warnings = [f"{r.activity}: {r.shortfall_hours} standard hours not covered"
+        why = "would miss a cut-off or not be done" if setup else "not covered"
+        warnings = [f"{r.activity}: {r.shortfall_hours} standard hours {why}"
                     for r in s.itertuples() if r.shortfall_hours > 0]
         unknown = sorted(set(absent or []) - set(roster["worker_id"].astype(str)))
         if unknown:
@@ -182,6 +184,10 @@ class PlanningAgent:
                                       "target_coverage of recent days stayed under"},
              "solver_status": s.attrs["solver_status"],
              "productive_hours_per_person": plan["assumptions"].productive_hours}
+        data["shift_notes"] = shift_notes
+        if plan.get("by_shift") is not None:
+            data["by_shift"] = _records(plan["by_shift"])
+            data["flex_shifts"] = [f | {"from": floor.clock(f["from"]), "to": floor.clock(f["to"])} for f in plan["flex_shifts"]]
         if "by_department" in plan:
             workspace.save(plan["by_department"], "plan_by_department.csv")
             data.update({"by_department": _records(plan["by_department"]), "moves": _records(plan["moves"]),
@@ -190,6 +196,22 @@ class PlanningAgent:
             text += (f" Core coverage {plan['core_coverage_pct']}%: {len(plan['moves'])} people work outside "
                      f"their home department, {ot:.1f} overtime hours, {plan['flex_people']} flex people.")
         return AgentResult(self.name, text, data, warnings)
+
+    @staticmethod
+    def _shifts(roster: pd.DataFrame) -> tuple[floor.Setup | None, list[str]]:
+        """Shifts and cut-offs for the plan, or why they are not used."""
+        if not workspace.path(floor.SETUP_FILE).exists():
+            return None, (["Shifts and truck cut-offs are not in this plan. `sca shift setup` adds them."]
+                          if "shift" in roster.columns and roster["shift"].nunique() > 1 else [])
+        setup = floor.Setup.load()
+        if "shift" not in roster.columns or "home_department" not in roster.columns:
+            return None, [f"{floor.SETUP_FILE} is not used in this plan: the roster needs the columns shift and home_department."]
+        unknown = sorted(set(roster["shift"].astype(str)) - set(setup.shifts))
+        if unknown:
+            raise ValueError(f"the roster uses shifts {unknown} that are not in {floor.SETUP_FILE} ({', '.join(setup.shifts)})")
+        cut = ", ".join(f"{c['name']} {floor.clock(c['time'])}" for c in setup.cutoffs)
+        return setup, [f"People are placed so that each step can make its cut-off ({cut})."
+                       + (f" These are example times: put yours in {floor.SETUP_FILE}." if setup.example else "")]
 
     def _closed(self, roster, flows, policy, absent, assumptions) -> AgentResult:
         """No work forecast: nobody is rostered, and yesterday's plan files are not left behind."""
@@ -261,8 +283,8 @@ class FloorAgent:
 
     name = "floor"
 
-    def start(self, absent: list[str] | None = None) -> AgentResult:
-        return self._result(shift_day.start(absent))
+    def start(self, absent: list[str] | None = None, flex: bool = True) -> AgentResult:
+        return self._result(shift_day.start(absent, flex))
 
     def run(self, time: str, counts=None, max_moves: int = 3, accept: bool = False) -> AgentResult:
         return self._result(shift_day.check(time, counts, max_moves, accept))
@@ -362,6 +384,13 @@ class Coordinator:
                 for d, r in bd.iterrows():
                     lines.append(f"| {d} | {r.workload_hours} | {int(r.headcount)} | {int(r.from_other_departments)} | "
                                  f"{r.overtime_hours} | {r.flex_hours} | {r.shortfall_hours} |")
+            if plan.data.get("by_shift"):
+                names = [k for k in plan.data["by_shift"][0] if k != "activity"]
+                lines += ["", "| people by shift | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
+                lines += [f"| {r['activity']} | " + " | ".join(str(r[n]) for n in names) + " |" for r in plan.data["by_shift"]]
+                lines += [""] + [f"- Flex: {f['hours']:.1f} h for {f['activity']} in {f['department']}, between {f['from']} and {f['to']}."
+                                 for f in plan.data["flex_shifts"] if f["hours"] >= 0.25]
+            lines += [""] + plan.data.get("shift_notes", [])
             m = plan.data.get("safety_margin", {})
             if m.get("target_coverage"):
                 lines += ["", f"Safety margin: planned to cover {m['target_coverage']:.0%} of days, using how far the "
