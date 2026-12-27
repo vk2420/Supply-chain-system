@@ -70,11 +70,13 @@ def test_cycle_and_mcp_tools(tmp_path, monkeypatch):
     nxt = (pd.Timestamp(info["last_history_date"]) + pd.Timedelta(days=1)).date().isoformat()
     out = Coordinator().run_day(nxt)
     assert "# Labour plan" in out["report"]
-    floor = FloorAgent().run(None, hour=4, done_hours={"picking": 10.0, "packing": 200.0})
-    assert floor.data["pace"]
+    assert len(FloorAgent().start().data["board"]) == 15
+    counts = [{"department": "Furniture", "activity": "picking", "units_done": 30}]
+    pace = labour_pack.check_floor_pace("10:00", counts)
+    assert any(r["status"] == "late" for r in pace["data"]["board"]) and "no count for" in " ".join(pace["warnings"])
     exc = ExceptionsAgent().run(volume_change_pct=20, department="Furniture")
     assert "change_vs_previous_plan" in exc.data
 
     tools = asyncio.run(mcp_server.server.list_tools())
     names = {t.name for t in tools}
-    assert {"plan_day", "estimate_standards", "run_daily_cycle"} <= names
+    assert {"plan_day", "estimate_standards", "run_daily_cycle", "floor_setup", "start_shift", "check_floor_pace", "record_move"} <= names

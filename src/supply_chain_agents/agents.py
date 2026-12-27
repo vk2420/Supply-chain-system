@@ -13,7 +13,7 @@ headcount on its own.
       |-- WorkforceAgent   core headcount per department, cross-training, rest days
       |-- PlanningAgent    workload hours and who goes where (CP-SAT), across
       |                    departments when the roster has home departments
-      |-- FloorAgent       hourly pace check and suggested moves
+      |-- FloorAgent       hourly check against the cut-offs and suggested moves
       |-- ExceptionsAgent  re-plans for absences or surprise volume
       |-- ImportAgent      turns a WMS task export into the files above
       `-- BacktestAgent    compares the plan with shifts you actually ran
@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import (backtest, calendars, floor, forecast, importer, known_work, margin, planner, standards, standards_test,
+from . import (backtest, calendars, forecast, importer, known_work, margin, planner, shift_day, standards, standards_test,
                workforce, worklog, workspace)
 
 
@@ -257,34 +257,18 @@ class WorkforceAgent:
 
 
 class FloorAgent:
+    """During the shift: who starts where, will each step make its cut-off, who should move now."""
+
     name = "floor"
 
-    def run(self, done_units: dict[str, dict[str, int]] | None, hour: float,
-            done_hours: dict[str, float] | None = None) -> AgentResult:
-        s = workspace.load("plan_summary.csv")
-        a = workspace.load("plan_assignments.csv")
-        roster = workspace.load("roster.csv")
-        if done_hours is None:
-            done_hours = _units_to_hours(done_units or {})
-        p = floor.pace(s, done_hours, hour)
-        moves = floor.suggest_moves(p, a, roster, hours_left=8.0 - hour)
-        behind = p[p["projected_gap_hours"] < -1]
-        return AgentResult(self.name, "On pace everywhere." if behind.empty else
-                           f"Behind on {', '.join(behind['activity'])}; {len(moves)} move(s) suggested.",
-                           {"pace": _records(p), "moves": moves})
+    def start(self, absent: list[str] | None = None) -> AgentResult:
+        return self._result(shift_day.start(absent))
 
+    def run(self, time: str, counts=None, max_moves: int = 3, accept: bool = False) -> AgentResult:
+        return self._result(shift_day.check(time, counts, max_moves, accept))
 
-def _units_to_hours(done_units: dict[str, dict[str, int]]) -> dict[str, float]:
-    """done_units: {activity: {"Department|sku_class": units}} -> standard hours."""
-    std = workspace.load("standards.csv").set_index(["activity", "department", "sku_class"])["min_per_unit"]
-    out = {}
-    for act, cells in done_units.items():
-        h = 0.0
-        for key, units in cells.items():
-            dept, cls = key.split("|")
-            h += units * float(std[(act, dept, cls)]) / 60
-        out[act] = h
-    return out
+    def _result(self, out: dict) -> AgentResult:
+        return AgentResult(self.name, out["summary"], {k: v for k, v in out.items() if k not in ("summary", "notes", "projection")}, out["notes"])
 
 
 class ExceptionsAgent:

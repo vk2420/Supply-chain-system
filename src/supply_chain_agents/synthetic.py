@@ -11,11 +11,14 @@ parameters below.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from .floor import EXAMPLE_SETUP
 
 ACTIVITIES = ["receiving", "putaway", "picking", "packing", "loading"]
 INBOUND_ACTIVITIES = ["receiving", "putaway"]
@@ -226,6 +229,9 @@ def generate(cfg: WarehouseConfig | None = None) -> dict[str, pd.DataFrame]:
 def write(data: dict[str, pd.DataFrame], out_dir: Path) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "activities.json").unlink(missing_ok=True)  # demo uses the default activities
+    setup = out_dir / "floor_setup.json"
+    if not setup.exists() or json.loads(setup.read_text()).get("example"):  # never over times somebody typed in
+        setup.write_text(json.dumps(EXAMPLE_SETUP, indent=2))
     paths = {}
     names = {"truth": "hidden_true_standards.csv", "roster": "roster.csv",
              "volumes": "volumes.csv", "tasks": "task_log.csv",

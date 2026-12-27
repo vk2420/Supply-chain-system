@@ -169,7 +169,7 @@ confirms an unusual volume on that date as real. `sca calendar --country IN --pe
 | primary_activity | text | picking |
 | skills | `;`-separated activities | picking;packing |
 | skill_factor | number, 1.0 = standard pace, 1.2 = 20% slower | 0.95 |
-| shift | text (optional) | day |
+| shift | text (optional), a name from `floor_setup.json`; used by `sca shift` | day |
 | home_department | text (optional, needed for `sca size` comparisons and cross-department plans) | Furniture |
 | departments | `;`-separated, home first (optional) | Furniture;Bulky |
 
@@ -190,5 +190,7 @@ the five default activities are used.
 `core_team.csv`, `cross_training.csv`, `rest_days.csv`,
 `core_coverage_by_day.csv`, `workforce_report.md`, `workforce_policy.json`
 (the overtime and flex limits the daily plan then uses).
-The synthetic generator also writes `hidden_true_standards.csv`; importing
-your own data removes it, and grading is skipped.
+`sca shift` writes `floor_day.json`, `hourly_plan.csv` and `supervisor.html`; its inputs, `floor_setup.json` and the hourly count, are
+described in [floor.md](floor.md).
+The synthetic generator also writes `hidden_true_standards.csv` and an example `floor_setup.json`; importing
+your own data removes both, and grading is skipped.

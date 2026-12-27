@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from . import backtest, calendars, importer, known_work, margin, synthetic, workforce, workspace
+import json
+
+import pandas as pd
+
+from . import backtest, calendars, floor, importer, known_work, margin, shift_day, synthetic, workforce, workspace
 from .agents import (BacktestAgent, Coordinator, DataAgent, ExceptionsAgent, FloorAgent,
                      ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent, WorkforceAgent)
 from .packs import Pack
@@ -14,7 +18,7 @@ INSTRUCTIONS = (
     "run_daily_cycle. Ask what is already booked for the day and what backlog is waiting, and pass it with add_known_work. Without data: generate_demo_warehouse first. For how many permanent "
     "people to keep, who to cross-train and rest days (monthly or quarterly) use size_core_team; "
     "the daily plan then deploys that fixed team across departments before using overtime or "
-    "flex people. During a shift use check_floor_pace; for absences or volume surprises use "
+    "flex people. During a shift: floor_setup (ask for shifts, cut-off times and when work is released, never guess them), start_shift once, then check_floor_pace each hour with the units done so far, and record_move for every move the supervisor really makes. Say who to move, until when and which cut-off it helps, and pass on what is still at risk. For absences or volume surprises use "
     "replan_exception. Ask about closed days, promotions and holidays: the forecast only knows the ones in "
     "calendar.csv (date, closed, event), plus weekdays the site never works. build_calendar adds a country's public holidays. Plans carry a safety margin (target share of days covered, default 80%); "
     "show safety_margin_tradeoff before changing it with set_safety_margin, and let the user pick the row."
@@ -87,9 +91,36 @@ def plan_day(absent_workers: list[str] | None = None) -> dict:
     return PlanningAgent().run(absent=absent_workers).to_dict()
 
 
-def check_floor_pace(hour: float, done_hours: dict[str, float]) -> dict:
-    """Compare standard hours done per activity with the plan after `hour` hours, and suggest moves."""
-    return FloorAgent().run(None, hour, done_hours=done_hours).to_dict()
+def floor_setup(setup: dict | None = None) -> dict:
+    """Read or save shifts, cut-off times and when work is released. Without an argument it returns what is saved,
+    or an example to fill in with the user. Times are "HH:MM"; share is the part of the day's work due by that cut-off;
+    release gives the share of the day's work available by each time."""
+    p = workspace.path(floor.SETUP_FILE)
+    if setup is not None:
+        floor.Setup.from_dict(setup)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(setup, indent=2))
+    return {"file": str(p), "saved": p.exists(), "setup": json.loads(p.read_text()) if p.exists() else floor.EXAMPLE_SETUP}
+
+
+def start_shift(absent_workers: list[str] | None = None) -> dict:
+    """Start the day from the latest plan: place people by shift so the cut-offs can be met, and write an hourly plan
+    (hourly_plan.csv). Starts the day again if one was running."""
+    return FloorAgent().start(absent_workers).to_dict()
+
+
+def check_floor_pace(time: str, counts: list[dict] | None = None, counts_file: str | None = None,
+                     max_moves: int = 3, accept_moves: bool = False) -> dict:
+    """At a time of day ("11:00"): which steps will miss a cut-off, and who to move now.
+    counts, or a CSV with the same columns: department, activity, units_done since the day started, optional sku_class and
+    units_waiting (released, not done yet). accept_moves records the suggestions; only after the supervisor agrees."""
+    return FloorAgent().run(time, pd.DataFrame(counts) if counts else counts_file, max_moves, accept_moves).to_dict()
+
+
+def record_move(worker_id: str, time: str, department: str | None = None, activity: str | None = None,
+                until: str | None = None) -> dict:
+    """Write down a move the supervisor made. Without an activity: the person left or did not come."""
+    return shift_day.record_move(worker_id, time, department, activity, until)
 
 
 def replan_exception(absent_workers: list[str] | None = None, volume_change_pct: float = 0.0,
@@ -149,9 +180,10 @@ def run_daily_cycle(date: str, absent_workers: list[str] | None = None) -> dict:
 def pack() -> Pack:
     return Pack(
         name="warehouse-labour",
-        description="Labour standards, volume forecast, core team sizing, cross-department day plan, floor pace and backtest for warehouses",
+        description="Labour standards, volume forecast, core team sizing, cross-department day plan, hourly floor check and backtest for warehouses",
         instructions=INSTRUCTIONS,
         tools=[generate_demo_warehouse, write_import_templates, import_history, build_calendar, check_data,
-               estimate_standards, check_standards, forecast_volume, add_known_work, plan_day, check_floor_pace, replan_exception,
+               estimate_standards, check_standards, forecast_volume, add_known_work, plan_day, floor_setup, start_shift, check_floor_pace,
+               record_move, replan_exception,
                backtest_plan, safety_margin_tradeoff, set_safety_margin, size_core_team, run_daily_cycle],
     )
