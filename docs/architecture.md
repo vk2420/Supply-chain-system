@@ -15,7 +15,7 @@ not state one.
 | Months ahead | How much volume is coming? | forecast (baseline + backtest) | Volume |
 | Month / quarter | How many permanent people per department, who to cross-train, which rest days? | two-stage MIP over historical days (SCIP) | Workforce |
 | Tomorrow | Who works where? | workload + CP-SAT assignment | Planning |
-| This hour | Are we on pace? Who moves? | pace check + move rules | Floor |
+| This hour | Will we make the cut-off? Who moves? | quarter-hour flow by step and shift, moves tried on the rest of the day ([floor.md](floor.md)) | Floor |
 
 The Exceptions agent re-runs the plan when something changes (absences,
 surprise volume). The Coordinator runs the daily cycle and writes the report.
@@ -97,7 +97,9 @@ overtime, flex and shortfall, over the workload.
 | `forecast.py` | baseline forecast and walk-forward backtest |
 | `planner.py` | workload hours and CP-SAT assignment (site as one pool) |
 | `workforce.py` | core team sizing (MIP) and cross-department daily deployment (CP-SAT) |
-| `floor.py` | intraday pace and suggested moves |
+| `floor.py` | the shift hour by hour: cut-offs, waiting between steps, speed today, suggested moves |
+| `shift_day.py`, `floor_view.py` | the running day in `floor_day.json`, and the supervisor's screen |
+| `floor_test.py` | made-up bad days: these moves against a simple rule and no moves |
 | `agents.py` | the agents and the report |
 | `core.py` | domain-neutral schemas, column mapping, validation |
 | `importer.py` | WMS task export -> task log, volumes, roster |

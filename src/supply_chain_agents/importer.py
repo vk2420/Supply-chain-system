@@ -278,6 +278,9 @@ def import_history(task_file: str | Path, mapping_file: str | Path | None = None
 
         # Imported data has no hidden truth; drop any left from a demo.
         workspace.path("hidden_true_standards.csv").unlink(missing_ok=True)
+        setup = workspace.path("floor_setup.json")  # the demo site's shifts and cut-offs are not yours
+        if setup.exists() and json.loads(setup.read_text()).get("example"):
+            setup.unlink()
 
     if actual_shifts_file:
         act, arep = validate(pd.read_csv(actual_shifts_file), ACTUAL_SHIFTS)

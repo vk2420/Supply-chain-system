@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Supervisor's hourly view</title>
+<meta name="claude:search" content="A warehouse shift screen for a floor supervisor. Pick an hour to see which steps will miss a truck cut-off, who to move now, and how far each department's receiving, putaway, picking, packing and loading have got. A coloured board with a progress chart per step; also called a floor control board or labour tracker.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#10131c,#eef1fa);--soft:light-dark(#565d70,#a7afc4);--zone:light-dark(#eef2ff,#151a2b);--line:light-dark(#d3d9ea,#2b3249);--strip:light-dark(#1240e0,#17309a);--blue:light-dark(#1240e0,#86a2ff);
+--late:light-dark(#b3141d,#ff8f8f);--lateb:light-dark(#fde4e4,#431820);--tight:light-dark(#7a4b00,#ffc862);--tightb:light-dark(#fff0cc,#3a2b0c);--ok:light-dark(#0b6332,#76d79c);--okb:light-dark(#e2f4e8,#11301f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header,main,footer{padding-inline:max(16px,calc((100vw - 1240px)/2))}
+header{background:var(--strip);color:#fff;padding-block:18px 0}
+h1{font:600 32px/1.1 "Space Grotesk",Inter,system-ui,sans-serif;margin:0}
+h2{font:600 20px/1.25 "Space Grotesk",Inter,system-ui,sans-serif;margin:0 0 10px}
+header p{margin:4px 0 14px;opacity:.9}
+nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:12px}
+nav button{flex:none;min-height:44px;min-width:60px;border:0;border-radius:6px;background:#ffffff22;color:#fff;font:600 15px/1.1 inherit;font-family:inherit;cursor:pointer}
+nav button small{display:block;font-weight:400;font-size:13px;margin-top:2px}
+nav button[aria-pressed=true]{background:#fff;color:#10131c}
+button:focus-visible{outline:3px solid #ffb400;outline-offset:2px}
+main{padding-block:22px 36px}
+section{margin-bottom:30px}
+#say{font-size:19px;line-height:1.4;max-width:62ch;margin:0 0 14px}
+#moves{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+#moves li{background:var(--zone);border-radius:8px;padding:12px 14px}
+#moves b{font-size:18px}#moves span{display:block;color:var(--soft);font-size:14px}
+#left{margin:14px 0 0;padding-left:20px}
+#board{display:grid;gap:14px}
+.dept{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:6px}
+.dept h3{grid-column:1/-1;font-size:16px;margin:0}
+.cell{text-align:left;border:2px solid transparent;border-radius:8px;padding:10px;font:inherit;color:var(--ink);cursor:pointer;background:var(--okb);display:block}
+.cell.late{background:var(--lateb)}.cell.tight{background:var(--tightb)}.cell.done{background:var(--zone)}
+.cell[aria-pressed=true]{border-color:var(--blue)}
+.cell b,.cell i,.cell small{display:block}.cell b{font-size:15px}.cell small{font-size:13px;line-height:1.35;color:var(--soft)}
+.cell i{font-style:normal;font-weight:600;font-size:14px;color:var(--ok)}.late i{color:var(--late)}.tight i{color:var(--tight)}.done i{color:var(--soft)}
+.bar{position:relative;height:8px;border-radius:4px;background:light-dark(#0002,#fff3);margin:8px 0 6px}
+.bar u{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--ink)}
+.bar s{position:absolute;top:-3px;height:14px;width:3px;margin-left:-1px;background:var(--blue)}
+.two{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:28px}
+svg{display:block;width:100%;height:270px;overflow:visible}svg text{font-size:13px;fill:var(--soft)}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;align-content:start}dt{color:var(--soft)}dd{margin:0;font-weight:600}
+.key{color:var(--soft);font-size:14px;margin:0 0 12px;max-width:80ch}.key u{text-decoration:none;color:var(--blue);font-weight:700}
+footer{border-top:1px solid var(--line);padding-block:16px 32px;color:var(--soft);font-size:14px}footer p{margin:0 0 6px;max-width:80ch}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.dept{grid-template-columns:minmax(0,1fr)}.cell{display:grid;grid-template-columns:1fr auto;column-gap:12px}.cell .bar{grid-column:1/-1}.cell i{text-align:right}h1{font-size:27px}}
+</style></head><body>
+<header><h1 id="title"></h1><p id="sub"></p><nav id="hours" aria-label="Hour of the day"></nav></header>
+<main>
+<section><p id="say"></p><h2 id="mh">Move now</h2><ul id="moves"></ul><ul id="left"></ul></section>
+<section><h2>Every step</h2><p class="key">The dark bar is work done. The <u>blue mark</u> is where the plan said you would be by now. Tap a step to see its day.</p><div id="board"></div></section>
+<section><h2 id="ct"></h2><p class="key">Blue line: the plan at the start of the day. Solid line: work done. Dashed line: where it is heading if nobody moves. Red rings: cut-offs.</p><div class="two"><svg id="chart" role="img"></svg><dl id="facts"></dl></div></section>
+</main>
+<footer id="foot"></footer>
+<script>{
+const D=/*DATA*/null;
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),num=n=>Number(n).toLocaleString('en');
+const clock=h=>{const m=Math.round(h*60)%1440;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1),word={late:'✕ Will be late',tight:'! Tight','on track':'✓ On track',done:'✓ Done','no cut-off left':'Cut-offs passed'};
+const lateAt=c=>c.board.filter(r=>r.status=='late').length;
+let k=D.checks.length-1,sel=0;
+if(D.results){const w=D.checks.findIndex((c,i)=>i&&c.moves.length&&lateAt(c)&&D.hours[i]>=9);if(w>=0)k=w}
+const ppl=n=>n+(n==1?' person':' people');
+const pick=()=>{const b=D.checks[k].board,m=Math.max(...b.map(r=>r.late_units));sel=b.findIndex(r=>r.late_units==m)};pick();
+function chart(){
+ const svg=$('chart'),W=svg.clientWidth||600,H=270,L=42,R=14,T=16,B=26,x=h=>L+(h-D.start)/(D.end-D.start)*(W-L-R),y=v=>T+(1-v)*(H-T-B);
+ const line=p=>p.map((q,i)=>(i?'L':'M')+x(q[0]).toFixed(1)+' '+y(q[1]).toFixed(1)).join(''),run=c=>D.checks[c].projection[sel].map((v,i)=>[Math.min(D.hours[c]+i,D.end),v]);
+ const done=D.checks.slice(0,k+1).map((c,i)=>[D.hours[i],c.board[sel].done_pct/100]),now=done[k];
+ let s='';
+ for(const v of[0,.5,1])s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v*100}%</text>`;
+ const step=W<480?4:2;for(let h=D.start;h<=D.end;h+=step)s+=`<text x="${x(h)}" y="${H-6}" text-anchor="middle">${clock(h)}</text>`;
+ s+=`<path d="${line(run(0))}" fill="none" stroke="var(--blue)" stroke-width="2"/>`;
+ if(k)s+=`<path d="${line(run(k))}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="5 5"/><path d="${line(done)}" fill="none" stroke="var(--ink)" stroke-width="3"/><circle cx="${x(now[0])}" cy="${y(now[1])}" r="5" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/>`;
+ for(const d of D.dues[sel]){const X=x(d.hour),Y=y(d.share);s+=`<line x1="${X}" x2="${X}" y1="${Y}" y2="${y(0)}" stroke="var(--late)" stroke-width="1.5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--bg)" stroke="var(--late)" stroke-width="2.5"/><text x="${X-8}" y="${y(0)-8}" text-anchor="end" style="fill:var(--late)">due ${clock(d.hour)}</text>`}
+ svg.innerHTML=s;svg.setAttribute('aria-label',$('ct').textContent);
+}
+function draw(){
+ const c=D.checks[k],r=c.board[sel],first=k==0;
+ $('title').textContent=first?`Start of the day, ${c.time}`:`Floor at ${c.time}`;
+ $('sub').textContent=`${D.date}. ${D.results?'A made-up warehouse on a made-up bad day.':''}`;
+ $('hours').innerHTML=D.checks.map((c,i)=>{const n=lateAt(c);return`<button data-i="${i}" aria-pressed="${i==k}">${esc(c.time)}<small>${n?n+' late':'ok'}</small></button>`}).join('');
+ $('say').textContent=c.summary;
+ $('mh').textContent=first?'Starting positions that differ from the daily plan':'Move now';$('mh').hidden=!c.moves.length;
+ $('moves').innerHTML=c.moves.map(m=>`<li><b>${esc(m.worker_id)} to ${esc(m.to_department)} ${esc(m.to_activity)}</b><span>from ${esc(m.from_department)} ${esc(m.from_activity)}, ${esc(m.shift)} shift</span><span>${esc(m.at)} ${m.until?'to '+esc(m.until)+', then back':'to the end of the shift'}. Helps the ${esc(m.helps_cutoff)}.</span></li>`).join('');
+ const why=r=>r.extra_people_after_moves?`Needs ${r.extra_people_after_moves} more ${r.extra_people_after_moves==1?'person':'people'} until then: overtime, a flex person or a later truck.${r.waiting_for_after_moves?' '+cap(r.waiting_for_after_moves)+' has to catch up too.':''}`:r.waiting_for_after_moves?`It is waiting for ${r.waiting_for_after_moves}, so more people here will not help.`:'More people will not be enough. Warn transport now.';
+ $('left').innerHTML=c.board.filter(r=>r.status_after_moves=='late').map(r=>`<li><strong>Still at risk: ${esc(r.activity)} in ${esc(r.department)}</strong>, about ${num(r.late_units_after_moves)} units late at ${esc(r.due)}. ${esc(why(r))}</li>`).join('');
+ const deps=[...new Set(c.board.map(r=>r.department))];
+ $('board').innerHTML=deps.map(d=>`<div class="dept" style="--n:${D.steps.length}"><h3>${esc(d)}</h3>`+c.board.map((r,i)=>r.department!=d?'':`<button class="cell ${esc(r.status.split(' ')[0])}" data-c="${i}" aria-pressed="${i==sel}"><b>${esc(cap(r.activity))}</b><i>${word[r.status]}</i><div class="bar"><u style="width:${Math.min(r.done_pct,100)}%"></u><s style="left:${r.plan_pct}%"></s></div><small>${ppl(r.people)}</small><small>${r.status=='late'?num(r.late_units)+' late at '+esc(r.due):r.due?'due '+esc(r.due):''}</small></button>`).join('')+'</div>').join('');
+ $('ct').textContent=`${cap(r.activity)} in ${r.department}: `+(first?'the plan for the day':'done, and where it is heading');
+ $('facts').innerHTML=[['Done',`${num(r.units_done)} of ${num(r.units_day)} units`],['Speed today',r.pace_pct==null?'no count yet':r.pace_pct+'% of standard'],['Next cut-off',r.due?`${r.due}, ${r.cutoff}`:'none left'],['Expected finish',r.due?(r.expected_finish||'not today'):'done'],
+  r.status=='late'?['More people needed',r.extra_people_needed??(r.waiting_for?'waiting for '+r.waiting_for:'more people are not enough')]:['Can lend for 2 hours',ppl(r.can_lend)]].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
+ chart();
+}
+$('hours').addEventListener('click',e=>{const b=e.target.closest('button');if(b){k=+b.dataset.i;const p=$('hours').scrollLeft;pick();draw();$('hours').scrollLeft=p}});
+$('board').addEventListener('click',e=>{const b=e.target.closest('button');if(b){sel=+b.dataset.c;draw()}});
+const f=[...new Set(D.checks.flatMap(c=>c.notes))];
+if(D.results){const a=D.results['without moves'],b=D.results['with the moves'];f.unshift(`The same made-up day was played twice from the same starting positions. With nobody moved after that, ${num(a.outbound_units_late)} outbound units missed their truck. With the ${b.moves} suggested moves, ${num(b.outbound_units_late)} did.`)}
+f.unshift('Speed compares today with the standard time for these goods. Time spent waiting for work is left out, so a picker on small orders is not called slow.');
+$('foot').innerHTML=f.map(t=>`<p>${esc(t)}</p>`).join('');
+draw();const act=document.querySelector('nav [aria-pressed=true]');$('hours').scrollLeft=act.offsetLeft-$('hours').clientWidth/2;
+const ro=new ResizeObserver(chart);ro.observe($('chart'));
+}</script></body></html>

@@ -9,7 +9,7 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.9). Three packs: warehouse labour (runs end to end on a
+> Status: early (v0.10). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, plans from the forecast plus the
 > orders you already have, backtests against the shifts you ran and a simple rule, sizes the permanent team per department and deploys it across
 > departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
@@ -49,6 +49,7 @@ any MCP client.
 |---|---|---|
 | Daily brief | What do I need to act on today, across people and stock? | available (`sca brief`) |
 | Labour: daily plan | How many people do I need tomorrow, in which activity? | available (`sca plan`) |
+| Labour: the supervisor's hour | Will we make the cut-off, and who should move now? | available (`sca shift`), tested on made-up days only |
 | Labour: core team sizing | How many permanent people per department, and whom to cross-train? | available (`sca size`) |
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
 | Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | moved to [Quick-commerce-for-all](https://github.com/vk2420/Quick-commerce-for-all) |
@@ -142,6 +143,18 @@ quiet days; staffing for the average means a short day every week. The
 answer sits in between, and cross-training plus rest days on quiet weekdays
 move it further. All costs and limits are settings (`sca size --help`); the
 daily plan uses the same overtime and flex limits.
+
+## During the shift: who to move now
+
+```bash
+sca shift demo      # a made-up day where picking falls behind, hour by hour
+```
+
+`sca shift` knows your shifts and truck cut-offs. Give it the units done so far, and it says which step will miss a
+cut-off, who to move, until when, and what is still at risk after that. It writes `supervisor.html`, a screen that opens on
+a phone. On 120 made-up bad days, outbound units that missed their cut-off fell from 15.1% with the daily plan alone to 8.3% by placing people by shift, and to
+5.7% with hourly moves (a simple "help whoever is furthest behind" rule: 7.6%, with fewer moves). No real shift has been run with it yet. How it decides and what it does not cover:
+[docs/floor.md](docs/floor.md).
 
 ## Bring your own history
 
@@ -296,7 +309,7 @@ Then ask things like:
 - "Backtest the last 4 weeks against the shifts we ran."
 - "W004 and W017 called in sick. Re-plan."
 - "Furniture volume is 20% above forecast. What changes?"
-- "It's 4 hours into the shift and picking has done 90 standard hours. Are we on pace?"
+- "It's 11:00. Here are the units done so far. Will we make the 15:00 trucks, and who should I move?"
 - "Backtest replenishment on ~/data/sales.csv with a 5-day lead time and a 98% fill rate."
 - "Here is today's stock file. What should I order?"
 - "One SKU sells 40 a day, sd 12, lead time 5 days. Min, max and EOQ?"
@@ -316,7 +329,10 @@ Then ask things like:
 | `add_known_work` | Planning | booked orders, expected receipts and backlog for a day, used by the plan and re-plans |
 | `size_core_team` | Workforce | permanent headcount per department, cross-training, rest days, options compared |
 | `plan_day` | Planning | workload hours and worker assignments (OR-Tools CP-SAT), across departments, then overtime and flex |
-| `check_floor_pace` | Floor | hourly pace vs plan, suggested moves between activities |
+| `floor_setup` | Floor | shifts, cut-off times and when work is released |
+| `start_shift` | Floor | places people by shift so the cut-offs can be met, writes the hourly plan |
+| `check_floor_pace` | Floor | which steps will miss a cut-off, who to move now, what is still at risk |
+| `record_move` | Floor | a move the supervisor made, or somebody who left |
 | `replan_exception` | Exceptions | re-plans for absences or volume surprises, shows the change |
 | `run_daily_cycle` | Coordinator | runs the whole cycle and returns a markdown report |
 | `safety_margin_tradeoff` | Backtest | over vs short staffing at several safety margins |
@@ -397,6 +413,8 @@ sca calendar [--country IN] [--period year_end=12-29:01-03] [--month-start]
 sca size [--growth 5] [--flex-max 15] [--overtime-max 0.15] [--shift-cost 120]
                           permanent team per department, cross-training, rest days
 sca plan [--date D] [--known FILE] [--absent W001 W002] [--json]
+sca shift demo | setup | start [--absent W001] | check 11:00 --done COUNTS.csv [--accept] | move W001 --at 11:00 --to DEPT/ACTIVITY | test
+                          during the day: hourly plan, cut-off warnings, who to move now
 sca standards [--test]    estimate standards, or test them against plain averages
 sca inventory backtest SALES.csv [--fill-rate 0.95] [--lead-time 7] [--review-period 7] [--mapping m.json]
 sca inventory plan SALES.csv [--stock STOCK.csv] [--pack-size 12] [--moq 24]
@@ -436,7 +454,8 @@ pytest
 - [x] Cost to serve per order, set up by questions
 - [x] Cost to serve: courier prices by weight and distance
 - [ ] Cost to serve: a test on real van and warehouse costs, what-if comparisons, then route planning
-- [ ] Shift-level and hourly plans (arrival curves, cut-off times)
+- [x] Shift-level and hourly plans (release curves, cut-off times), with moves during the day
+- [ ] The hourly check on a real shift; release curves learned from history
 - [ ] Learning-curve and fatigue factors in the standards
 - [ ] Better forecast models, only where they beat the baseline
 - [ ] Ready-made mappings for common WMS exports

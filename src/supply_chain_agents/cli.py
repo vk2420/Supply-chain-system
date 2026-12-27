@@ -1,9 +1,10 @@
-"""Command line: brief, demo, generate, template, import, calendar, backtest, margin, size, plan, standards, inventory, cost, mcp."""
+"""Command line: brief, demo, generate, template, import, calendar, backtest, margin, size, plan, shift, standards, inventory, cost, mcp."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 import pandas as pd
@@ -108,6 +109,45 @@ def cmd_size(args) -> None:
     print(json.dumps(res.to_dict(), indent=2, default=str) if args.json else res.data["report_markdown"])
     for w in res.warnings:
         print(f"warning: {w}", file=sys.stderr)
+
+
+def cmd_shift(args) -> None:
+    from . import floor, floor_test, floor_view, shift_day
+    if args.shift_cmd == "setup":
+        p = floor.write_example_setup()
+        floor.Setup.load()
+        print(f"{p}\nPut your own shifts, cut-off times and release times in it, and remove the \"example\" line.")
+        return
+    if args.shift_cmd == "move":
+        if not args.away and not args.to:
+            raise ValueError("say where to with --to DEPARTMENT/ACTIVITY, or use --away")
+        dept, _, act = ("", "", None) if args.away else args.to.rpartition("/")
+        m = shift_day.record_move(args.worker, args.at, dept or None, act, args.until)
+        print(f"Recorded: {args.worker} " + ("is away" if args.away else f"to {args.to}") + f" from {args.at}.")
+        for w in m["warnings"]:
+            print("warning:", w, file=sys.stderr)
+        return
+    if args.shift_cmd == "test":
+        r = floor_test.run_workspace(args.days)
+        print(json.dumps(r, indent=2) if args.json else r["report_markdown"])
+        return
+    if args.shift_cmd == "demo":
+        os.environ["SCA_HOME"] = str(workspace.path("shift-demo"))  # a folder of its own, so a running day is safe
+        synthetic.write(synthetic.generate(), workspace.home())
+        Coordinator().run_day(_next_day(workspace.load("volumes.csv")))
+        r = shift_day.play_demo()
+        at = next((c for c in r["checks"][3:] if c["moves"]), r["checks"][3])
+        print(shift_day.report(at))
+        print("\nThe same day, played twice against the same made-up trouble:")
+        for k, v in r["results"].items():
+            print(f"  {k:15s} {v['outbound_units_late']:,} outbound units late, {v['moves']} moves")
+        print(f"\nOpen the supervisor's screen for every hour: {r['file']}")
+        return
+    out = (shift_day.start(args.absent) if args.shift_cmd == "start"
+           else shift_day.check(args.time, args.done, args.max_moves, args.accept))
+    view = floor_view.write()
+    print(json.dumps({k: v for k, v in out.items() if k != "report_markdown"}, indent=2) if args.json else out["report_markdown"])
+    print(f"\nScreen: {view}", file=sys.stderr)
 
 
 def cmd_margin(args) -> None:
@@ -332,6 +372,34 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--absent", nargs="*", default=[], help="absent worker ids")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_brief)
+
+    h = sub.add_parser("shift", help="during the day: hourly plan, cut-off warnings and who to move now")
+    hsub = h.add_subparsers(dest="shift_cmd", required=True)
+    hsub.add_parser("setup", help="write floor_setup.json: shifts, cut-off times, when work is released").set_defaults(fn=cmd_shift)
+    hsub.add_parser("demo", help="play a made-up day where picking falls behind").set_defaults(fn=cmd_shift)
+    s = hsub.add_parser("start", help="place people by shift for the planned day and write the hourly plan")
+    s.add_argument("--absent", nargs="*", default=[], help="worker ids who did not come")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_shift)
+    s = hsub.add_parser("check", help="will each step make its cut-off, and who should move")
+    s.add_argument("time", help="the time of the count, e.g. 11:00")
+    s.add_argument("--done", metavar="FILE", help="CSV: department, activity, units_done since the day started "
+                                                  "(+ sku_class, units_waiting, time)")
+    s.add_argument("--max-moves", dest="max_moves", type=int, default=3)
+    s.add_argument("--accept", action="store_true", help="record the suggested moves as made")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_shift)
+    s = hsub.add_parser("move", help="record a move you made, or somebody who left")
+    s.add_argument("worker")
+    s.add_argument("--at", required=True, help="e.g. 11:00")
+    s.add_argument("--to", metavar="DEPARTMENT/ACTIVITY")
+    s.add_argument("--until", help="back to the old place at this time")
+    s.add_argument("--away", action="store_true")
+    s.set_defaults(fn=cmd_shift)
+    s = hsub.add_parser("test", help="play made-up bad days: these moves against a simple rule and no moves")
+    s.add_argument("--days", type=int, default=20)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_shift)
 
     s = sub.add_parser("standards", help="estimate standards and print them")
     s.add_argument("--test", action="store_true", help="check them against plain averages on your newest days")
