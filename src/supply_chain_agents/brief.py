@@ -55,8 +55,9 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
         flow = flows.get(s["activity"], "outbound")
         u, base = units[flow], usual[flow]
         vs = f"{u / base - 1:+.0%} on the usual {t.day_name()}" if base and np.isfinite(base) else "no same-weekday history"
-        why = (f"{u:,} units {flow} forecast ({vs}) = {s['forecast_hours']:.0f} standard hours; "
-               f"x{s['margin_uplift']:.2f} safety margin -> {s['workload_hours']:.0f} h / "
+        known = s.get("known_hours", 0)
+        why = (f"{u:,} units {flow} forecast ({vs}){', less what is booked' if known else ''} = {s['forecast_hours']:.0f} standard hours; "
+               f"x{s['margin_uplift']:.2f} safety margin{f'; +{known:.0f} h booked or backlog' if known else ''} -> {s['workload_hours']:.0f} h / "
                f"{plan['productive_hours_per_person']:.1f} h per person")
         if s["cross_trained_moves"]:
             why += f"; {s['cross_trained_moves']} borrowed from another activity"

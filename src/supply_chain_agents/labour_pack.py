@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import backtest, calendars, importer, margin, synthetic, workforce, workspace
+from . import backtest, calendars, importer, known_work, margin, synthetic, workforce, workspace
 from .agents import (BacktestAgent, Coordinator, DataAgent, ExceptionsAgent, FloorAgent,
                      ImportAgent, PlanningAgent, StandardsAgent, VolumeAgent, WorkforceAgent)
 from .packs import Pack
@@ -10,8 +10,8 @@ from .packs import Pack
 INSTRUCTIONS = (
     "Warehouse labour planning. Numbers come only from these tools: never estimate a "
     "headcount, a standard or a forecast yourself. With the user's own data: "
-    "write_import_templates -> import_history (show the import report) -> backtest_plan -> "
-    "run_daily_cycle. Without data: generate_demo_warehouse first. For how many permanent "
+    "write_import_templates -> import_history (show the import report) -> check_standards -> backtest_plan -> "
+    "run_daily_cycle. Ask what is already booked for the day and what backlog is waiting, and pass it with add_known_work. Without data: generate_demo_warehouse first. For how many permanent "
     "people to keep, who to cross-train and rest days (monthly or quarterly) use size_core_team; "
     "the daily plan then deploys that fixed team across departments before using overtime or "
     "flex people. During a shift use check_floor_pace; for absences or volume surprises use "
@@ -64,6 +64,19 @@ def estimate_standards() -> dict:
     return StandardsAgent().run().to_dict()
 
 
+def check_standards(holdout_days: int = 28) -> dict:
+    """Do minutes by SKU class beat a plain average here? Learns on older days of the task log, tests on the newest."""
+    return StandardsAgent().test(holdout_days).to_dict()
+
+
+def add_known_work(file: str, date: str) -> dict:
+    """Use booked orders, expected receipts and backlog in the plan for a date (YYYY-MM-DD).
+    file: CSV with kind (booked, final, backlog), flow or activity, department, units, optional sku_class and tasks.
+    Kept for that day, so re-plans use it too. Call run_daily_cycle afterwards."""
+    rows = known_work.read(file, date, workspace.activity_flows())
+    return {"saved": str(workspace.save(rows, known_work.FILE)), "rows": rows.astype(object).where(rows.notna(), None).to_dict("records")}
+
+
 def forecast_volume(date: str) -> dict:
     """Forecast inbound and outbound units for a date (YYYY-MM-DD) after the history."""
     return VolumeAgent().run(date).to_dict()
@@ -86,7 +99,8 @@ def replan_exception(absent_workers: list[str] | None = None, volume_change_pct:
 
 
 def backtest_plan(window_days: int = 28) -> dict:
-    """Compare what this planner would have rostered with the shifts actually run (needs actual_shifts.csv)."""
+    """Compare what this planner would have rostered with a simple weekday-average rule, and with the shifts
+    actually run when actual_shifts.csv is there."""
     return BacktestAgent().run(window_days).to_dict()
 
 
@@ -138,6 +152,6 @@ def pack() -> Pack:
         description="Labour standards, volume forecast, core team sizing, cross-department day plan, floor pace and backtest for warehouses",
         instructions=INSTRUCTIONS,
         tools=[generate_demo_warehouse, write_import_templates, import_history, build_calendar, check_data,
-               estimate_standards, forecast_volume, plan_day, check_floor_pace, replan_exception,
+               estimate_standards, check_standards, forecast_volume, add_known_work, plan_day, check_floor_pace, replan_exception,
                backtest_plan, safety_margin_tradeoff, set_safety_margin, size_core_team, run_daily_cycle],
     )

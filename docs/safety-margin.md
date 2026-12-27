@@ -22,6 +22,9 @@ more than the 14 days the site was short with its own habits.
    The plan shows forecast hours, the uplift and the planned hours side by
    side, so the margin is never hidden.
 
+Work you pass with `--known` is certain, so it does not get this margin. It gets a smaller one, learned from how
+far logged time was from the standards on days when the volume was given (none if the task log is only a sample).
+
 Activities with fewer than 14 days of misses borrow the pooled misses of all
 activities. Days listed in `one_off_days` (a storm, a system outage, a
 one-time customer push) are left out, so one freak day does not inflate the
@@ -86,7 +89,7 @@ days. So the rule stayed as it was. See [forecast.md](forecast.md).
 Each activity gets its own margin, sized as if it had to absorb its own bad
 day alone. In practice picking and packing rarely peak on the same day, and a
 cross-trained person can move. Sizing a fixed core team with cross-training
-(`sca size`, the core-team sizing work in review as PR #1) pools that variation and needs less
+(`sca size`) pools that variation and needs less
 margin in total. The per-activity margin is the simple, safe default.
 
 ## Settings

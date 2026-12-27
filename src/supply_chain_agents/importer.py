@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import forecast, workspace
+from . import forecast, known_work, standards, workspace, worklog
 from .core import Field, Schema, ValidationReport, apply_mapping, validate
 
 TASK_EXPORT = Schema(
@@ -51,7 +51,9 @@ TASK_LOG = Schema(
 VOLUMES = Schema(
     "volumes",
     [Field("date", "date"), Field("department"), Field("sku_class"),
-     Field("inbound_units", "int", min_value=0), Field("outbound_units", "int", min_value=0)],
+     Field("inbound_units", "int", min_value=0), Field("outbound_units", "int", min_value=0),
+     Field("inbound_tasks", "int", required=False, min_value=0),
+     Field("outbound_tasks", "int", required=False, min_value=0)],
     key=["date", "department", "sku_class"],
 )
 
@@ -97,6 +99,7 @@ EXAMPLE_MAPPING = {
     "default_department": "All",
     "default_sku_class": "standard",
     "max_task_minutes": 240,
+    "long_task_minutes": 30,
     "min_tasks_for_skill": 20,
 }
 
@@ -149,12 +152,21 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
         df["sku_class"] = mapping.get("default_sku_class", "standard")
     df["sku_class"] = df["sku_class"].fillna(mapping.get("default_sku_class", "standard"))
 
-    # Rate outliers: more than 10x away from the median for the same cell.
-    rate = df["minutes"] / df["units"]
-    med = rate.groupby([df["activity"], df["department"], df["sku_class"]]).transform("median")
-    outlier = (rate > 10 * med) | (rate < med / 10)
-    rep.dropped["minutes per unit more than 10x from the cell median"] = int(outlier.sum())
-    df = df[~outlier]
+    # Impossible times, judged against the time a task of that size usually takes. A slow task is still
+    # time somebody worked, so it only goes when it is both long and far over the usual.
+    long_min = float(mapping.get("long_task_minutes", 30))
+    std = standards.two_part(df, k=20.0).set_index(standards.KEYS)
+    std = std.reindex(pd.MultiIndex.from_frame(df[standards.KEYS]))
+    usual = std["min_per_task"].to_numpy() + std["min_per_extra_unit"].to_numpy() * df["units"].to_numpy(float)
+    minutes = df["minutes"].to_numpy(float)
+    fast, slow = minutes < usual / 10, (minutes > 10 * usual) & (minutes > long_min)
+    rep.dropped["more than 10x faster than a task of that size"] = int(fast.sum())
+    rep.dropped[f"more than 10x slower than a task of that size and over {long_min:g} min"] = int(slow.sum())
+    gone = float(minutes[fast | slow].sum() / minutes.sum()) if len(df) else 0.0
+    if gone > 0.05:
+        rep.warnings.append(f"the tasks dropped as too fast or too slow hold {gone:.0%} of the logged time. If that was real work, "
+                            "raise long_task_minutes in the mapping, or the plan will be short")
+    df = df[~(fast | slow)]
 
     out = df[TASK_LOG.required].copy()
     out["minutes"] = out["minutes"].round(2)
@@ -175,20 +187,21 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
 
 
 def derive_volumes(tasks: pd.DataFrame, flows: dict[str, str]) -> pd.DataFrame:
-    """Daily units per flow, counted at the first activity of each flow."""
+    """Daily units and tasks per flow, counted at the first activity of each flow."""
     keys = ["date", "department", "sku_class"]
     parts = []
     for flow in ["inbound", "outbound"]:
         drivers = [a for a, f in flows.items() if f == flow and a in set(tasks["activity"])]
         if not drivers:
             continue
-        s = tasks[tasks["activity"] == drivers[0]].groupby(keys)["units"].sum().rename(f"{flow}_units")
-        parts.append(s)
+        g = tasks[tasks["activity"] == drivers[0]].groupby(keys)["units"]
+        parts += [g.sum().rename(f"{flow}_units"), g.size().rename(f"{flow}_tasks")]
     vol = pd.concat(parts, axis=1).fillna(0).round().astype(int).reset_index()
-    for c in ["inbound_units", "outbound_units"]:
+    cols = ["inbound_units", "outbound_units", "inbound_tasks", "outbound_tasks"]
+    for c in cols:
         if c not in vol.columns:
             vol[c] = 0
-    return vol[keys + ["inbound_units", "outbound_units"]].sort_values(keys).reset_index(drop=True)
+    return vol[keys + cols].sort_values(keys).reset_index(drop=True)
 
 
 def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
@@ -234,6 +247,11 @@ def import_history(task_file: str | Path, mapping_file: str | Path | None = None
     written = {}
     if rep.ok:
         written["task_log"] = str(workspace.save(tasks, "task_log.csv"))
+        idle = [a for a in flows if a not in set(tasks["activity"])]
+        if idle:
+            rep.warnings.append(f"no tasks for {', '.join(idle)} in the export, so they will not be planned")
+            flows = {a: f for a, f in flows.items() if a not in idle}
+        rep.warnings += worklog.unplanned(tasks, flows)
         p = workspace.home() / "activities.json"
         p.write_text(json.dumps(flows, indent=2))
         written["activities"] = str(p)
@@ -305,4 +323,5 @@ def write_templates(out_dir: str | Path, rows: int = 400, seed: int = 11) -> dic
     p = out / "mapping.json"; p.write_text(json.dumps(EXAMPLE_MAPPING, indent=2)); paths["mapping"] = str(p)
     p = out / "actual_shifts_template.csv"; ACTUAL_SHIFTS.template().to_csv(p, index=False); paths["actual_shifts"] = str(p)
     p = out / "calendar_template.csv"; CALENDAR.template().to_csv(p, index=False); paths["calendar"] = str(p)
+    p = out / "known_work_template.csv"; known_work.SCHEMA.template().to_csv(p, index=False); paths["known_work"] = str(p)
     return paths

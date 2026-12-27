@@ -4,7 +4,7 @@
 
 Numbers first, AI last. The agents and the language model work around the
 numbers: they read inputs, run engines, compare, explain and escalate. A
-headcount always comes from `units × minutes per unit ÷ productive hours`,
+headcount always comes from `standard hours of the work ÷ productive hours`,
 assigned by a solver. If a tool did not return a number, the assistant should
 not state one.
 
@@ -29,6 +29,9 @@ Minutes per unit are kept per **activity × department × SKU class**. Productiv
 differs by department mostly because a "unit" means different things: one
 small item and one boxed wardrobe are both one unit. Measuring minutes per unit
 at SKU-class level makes the work comparable, and the planner adds it back up.
+
+Each cell also has a two-part standard, a time per task plus a time per unit, because a pick of 6 units
+takes about as long as a pick of 48. See [standards.md](standards.md) for the test on real data.
 
 Sparse cells are handled with partial pooling: the estimate is a weighted mix
 of the cell's own rate and the rate for the same activity and SKU class across
@@ -88,6 +91,9 @@ overtime, flex and shortfall, over the workload.
 |---|---|
 | `synthetic.py` | fictional DC-01: roster, volumes, task log, hidden truth |
 | `standards.py` | pooled minutes-per-unit estimates and grading |
+| `standards_test.py` | the standards against plain averages on the newest days |
+| `worklog.py` | complete task logs: logged hours, and the share of each flow an activity handles |
+| `known_work.py` | booked orders, expected receipts and backlog for the plan |
 | `forecast.py` | baseline forecast and walk-forward backtest |
 | `planner.py` | workload hours and CP-SAT assignment (site as one pool) |
 | `workforce.py` | core team sizing (MIP) and cross-department daily deployment (CP-SAT) |
@@ -95,7 +101,7 @@ overtime, flex and shortfall, over the workload.
 | `agents.py` | the agents and the report |
 | `core.py` | domain-neutral schemas, column mapping, validation |
 | `importer.py` | WMS task export -> task log, volumes, roster |
-| `backtest.py` | plan vs needed vs actually ran |
+| `backtest.py` | plan vs needed, a simple rule and what actually ran |
 | `packs.py`, `labour_pack.py` | pack discovery and the warehouse labour tools |
 | `replenishment.py` | inventory formulas: EOQ, normal loss, fill-rate safety factor, Croston-SBA, demand classes, ABC-XYZ, empirical levels |
 | `inventory_data.py`, `inventory_sim.py`, `inventory_pack.py` | sales import (generic and Kaggle formats), daily replay with train-then-test tuning, replenishment tools |
