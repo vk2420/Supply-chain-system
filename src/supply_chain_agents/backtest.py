@@ -142,6 +142,7 @@ def run(window_days: int = 28, assumptions: planner.ShiftAssumptions | None = No
         summary[f"days_{name}_was_short"] = int((df.groupby("date")[f"{c}_short"].sum() >= 1).sum()) if c else None
         summary[f"{name}_activity_days_covered_pct"] = round(100 * float((df[c] >= df["needed"]).mean()), 1) if c else None
     summary["by_activity"] = by_act.reset_index().to_dict("records")
+    summary["warning"] = worklog.low_time_warning(tasks, ph) if logged is not None else None
     summary["report_markdown"] = report(summary, ph)
     if write:
         (workspace.home() / "backtest_report.md").write_text(summary["report_markdown"])
@@ -226,6 +227,8 @@ def report(s: dict, productive_hours: float) -> str:
         needed = (f"\"Needed\" is the work that actually arrived at the standards learned before "
                   f"{s['standards_learned_from_tasks_before']}, divided by {productive_hours:.2f} productive hours per person, "
                   "because the task log holds only part of the volume. The simple rule is therefore judged by our own standards.")
+    if s.get("warning"):
+        lines += ["", f"**Careful:** {s['warning']}."]
     lines += ["", needed + " The plan and the rule only used data from before each day.", "",
               "Read this with a supervisor: if 'needed' looks wrong for an activity, its standard or its scans "
               "need checking before the plan is trusted."]

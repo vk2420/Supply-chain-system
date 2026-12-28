@@ -13,6 +13,24 @@ from __future__ import annotations
 import pandas as pd
 
 CELL = ["department", "sku_class"]
+USUAL_HOURS = 6.8  # direct work a person gives in a 9 hour shift, see planner.ShiftAssumptions
+
+
+def counts(tasks: pd.DataFrame) -> pd.Series:
+    """Tasks behind each row: 1, unless the export holds totals (one row per person, activity and day)."""
+    if "tasks" not in tasks.columns:
+        return pd.Series(1, index=tasks.index)
+    return tasks["tasks"].fillna(1).clip(lower=1)
+
+
+def low_time_warning(tasks: pd.DataFrame, usual_hours: float = USUAL_HOURS) -> str | None:
+    """Say so when people log far less time than they are at work, because hours then do not give headcount."""
+    per_person = float(tasks["minutes"].sum() / 60 / len(tasks[["date", "worker_id"]].drop_duplicates())) if len(tasks) else usual_hours
+    if per_person >= usual_hours / 2:
+        return None
+    return (f"people log {per_person:.1f} hours of tasks a day on average, against about {usual_hours:.1f} in a full shift. The rest is "
+            "waiting, walking between tasks, or work that is not scanned. Headcounts made from these hours will be far too low: "
+            "compare minutes per task, not people, until you add attendance and the missing work")
 
 
 def drivers(flows: dict[str, str], present) -> dict[str, str]:
@@ -51,7 +69,7 @@ def flow_shares(tasks: pd.DataFrame, flows: dict[str, str]) -> pd.DataFrame:
     Work in a cell whose flow has no units (packing logged under another SKU class, say) is spread over
     the department's other cells, so its minutes are not lost.
     """
-    g = tasks.groupby(["activity"] + CELL).agg(units=("units", "sum"), tasks=("units", "size"),
+    g = tasks.assign(n=counts(tasks)).groupby(["activity"] + CELL).agg(units=("units", "sum"), tasks=("n", "sum"),
                                                minutes=("minutes", "sum")).reset_index()
     parts = []
     for flow, drv in drivers(flows, g["activity"]).items():

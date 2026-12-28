@@ -53,6 +53,9 @@ Where time really is proportional to units, the fixed part comes out near zero a
 The planner uses it when `volumes.csv` has `inbound_tasks` and `outbound_tasks`. `sca import` writes them for you.
 Without them it falls back to minutes per unit.
 
+If your system only exports totals per person and day, map its scan or task count to `tasks` (see
+[data-format.md](data-format.md)). The two-part standard is then fitted on the totals.
+
 ## Test your own standards
 
 ```bash

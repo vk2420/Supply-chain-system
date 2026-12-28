@@ -26,7 +26,15 @@ which is which.
 | date | no | work date; taken from start_time if missing |
 | department | no | area, client or concept; default `All` |
 | sku_class | no | handling class; or derive it with `sku_class_rule` |
+| tasks | no | number of tasks or scans behind the row, when the export holds totals (see below) |
 | sku_measure | no | cube or weight used by `sku_class_rule` |
+
+### Daily totals instead of single tasks
+
+Some systems only export one row per person, activity and day. That works too, if the row says how many tasks or
+scans it covers: map that column to `tasks`. The standards then use minutes per task and per unit as usual, and
+`max_task_minutes` is judged on the average task. `worker_id`, `minutes`, `units` and `date` are the row's totals.
+Such a row has no SKU, so minutes by SKU type need the task level export, or a SKU class on each row.
 
 ### mapping.json
 
@@ -72,6 +80,7 @@ which is which.
 
 It fails if more than half the rows are dropped (usually a wrong mapping), and
 warns when a cell has under 30 tasks or there are under 28 days of history.
+It also warns when people log under half a shift of tasks a day. Hours from such a log do not give headcount.
 Everything is written to `import_report.md`.
 
 ### Derived files

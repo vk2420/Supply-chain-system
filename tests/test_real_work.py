@@ -152,7 +152,7 @@ def test_known_work_replaces_fills_and_adds(home):
                       {"kind": "backlog", "activity": "packing", "department": "B", "sku_class": "large", "units": 60}])
     left, work, notes = known_work.apply(fc, k, std, FLOWS)
     assert a_out > 0 and left.loc[left["department"] == "A", "outbound_units"].sum() == 0
-    b = lambda d: d.loc[(d["department"] == "B") & (d["sku_class"] == "small"), "inbound_units"].sum()  # noqa: E731
+    b = lambda d: d.loc[(d["department"] == "B") & (d["sku_class"] == "small"), "inbound_units"].sum()
     assert b(left) == pytest.approx(b(fc) - 10)
     assert set(work.loc[work["kind"] == "backlog", "activity"]) == {"packing"}   # picking is already done
     assert len(notes) == 3
@@ -167,7 +167,7 @@ def test_known_work_reaches_the_plan_and_survives_a_replan(home):
                    known_work.FILE)
     out = Coordinator().run_day("2026-03-16")
     after = out["results"][-1]["data"]["summary"]
-    hours = lambda s, a: next(x["workload_hours"] for x in s if x["activity"] == a)  # noqa: E731
+    hours = lambda s, a: next(x["workload_hours"] for x in s if x["activity"] == a)
     assert hours(after, "picking") > hours(before, "picking") + 1 and hours(after, "receiving") == hours(before, "receiving")
     assert "backlog waiting at picking" in out["report"]
     again = ExceptionsAgent().run(absent=["W1"]).data["summary"]
@@ -203,3 +203,44 @@ def test_known_work_gets_its_own_margin():
 
 def test_methods_are_all_scored():
     assert set(standards_test.predict(_site(5), _site(5, seed=1)).columns) == set(standards_test.METHODS)
+
+
+def _daily_totals(site):
+    """The same work as one row per person, activity and day, the way some systems export it."""
+    keys = ["date", "worker_id", "activity", "department", "sku_class"]
+    return site.groupby(keys).agg(units=("units", "sum"), minutes=("minutes", "sum"), tasks=("units", "size")).reset_index()
+
+
+def test_daily_totals_give_the_same_standards_as_single_tasks(site):
+    totals = _daily_totals(site)
+    assert len(totals) < len(site) / 2
+    a = standards.estimate_standards(site).set_index(standards.KEYS)
+    b = standards.estimate_standards(totals).set_index(standards.KEYS)
+    at_30 = lambda s: s["min_per_task"] + 30 * s["min_per_extra_unit"]
+    assert (at_30(b) / at_30(a) - 1).abs().max() < 0.05
+
+
+def test_import_reads_a_tasks_column_and_keeps_long_days(site, tmp_path, monkeypatch):
+    monkeypatch.setenv("SCA_HOME", str(tmp_path / "ws"))
+    totals = _daily_totals(site)
+    long_day = totals["minutes"].idxmax()
+    times = 300 / totals.loc[long_day, "minutes"]
+    for c in ("minutes", "units", "tasks"):
+        totals[c] = totals[c].astype(float)
+        totals.loc[long_day, c] *= times
+    totals["tasks"] = totals["tasks"].round()
+    totals.rename(columns={"tasks": "Scans"}).to_csv(tmp_path / "e.csv", index=False)
+    cols = {c: c for c in totals.columns if c != "tasks"} | {"tasks": "Scans"}
+    (tmp_path / "m.json").write_text(json.dumps({"columns": cols, "activity_flow": FLOWS}))
+    out = importer.import_history(tmp_path / "e.csv", tmp_path / "m.json")
+    assert out["ok"], out["report_markdown"]
+    log = workspace.load("task_log.csv")
+    assert log["minutes"].max() == pytest.approx(300, abs=0.1)  # over max_task_minutes, but only as a day's total
+    picks = log[log["activity"] == "picking"]
+    assert workspace.load("volumes.csv")["outbound_tasks"].sum() == picks["tasks"].sum()
+    assert standards_test.run()["methods"][-1]["method"] == "task_and_units"
+
+
+def test_low_logged_time_is_called_out(site):
+    assert "Headcounts" in worklog.low_time_warning(site.assign(minutes=site["minutes"] / 20))
+    assert worklog.low_time_warning(pd.DataFrame({"date": ["2026-01-05"], "worker_id": ["W1"], "minutes": [400.0]})) is None
