@@ -53,29 +53,41 @@ the check says loading "is waiting for packing" instead of asking for more loade
 
 It changes nothing on its own. A move counts only after `--accept` or `sca shift move`.
 
+## The daily plan uses the same shifts and cut-offs
+
+`sca plan` reads `floor_setup.json` too. For every step it looks at each stretch of the day in which work is released and
+due, and makes sure the people on shift in that stretch can do it. If there are not enough, it adds overtime that falls
+before the cut-off, then flex people in the shift before the step's last cut-off, and reports what is left as a shortfall.
+The report shows people by shift and when flex people should come. If they do not come, use `sca shift start --no-flex`.
+
+This needs `shift` and `home_department` in the roster. Without the file the plan treats the day as one block and says so.
+The plan cannot see that a slow step holds up the next one, so `sca shift start` still corrects a few positions.
+
 ## Does it help?
 
 `sca shift test` plays made-up bad days on your plan: volumes, minutes, absence and release times differ from the plan,
 speed varies by the hour, and on half the days one step drops to about half speed for a few hours. 120 days on three demo
-sites (synthetic seeds 7, 4, 11; test seeds 2 and 3, which were not used to choose the settings), at most 3 moves an hour:
+sites (synthetic seeds 7, 4, 11; test seeds 5, 6, 8, 9, not used to choose any setting), at most 3 moves an hour.
+Outbound units that missed their cut-off, with moves a day in brackets:
 
-| | outbound units late | moves a day |
+| | plan that ignores shifts (v0.10) | plan that knows shifts |
 |---|---:|---:|
-| daily plan, nobody re-placed | 15.1% | 0 |
-| people placed by shift at the start | 8.3% | 8 |
-| start board, then the simple rule: move from the step furthest ahead to the one furthest behind | 7.6% | 15 |
-| start board, then this check | 5.7% | 24 |
+| daily plan, nobody re-placed | 11.6% (0) | 8.0% (0) |
+| start board: a few positions corrected before the start | 5.9% (8) | 5.5% (2) |
+| then the simple rule: move from the step furthest ahead to the one furthest behind | 5.9% (15) | 4.9% (9) |
+| then this check | 3.8% (27) | 2.3% (21) |
 
-Moves a day include the ones made at the start. Two hours before a cut-off, with nobody moved, it announced 503 of
-the 522 that were missed, and 142 of its 645 warnings were false alarms.
+Two hours before a cut-off, with nobody moved after the start, it announced 389 of the 402 that were missed, and 171 of its
+560 warnings were false alarms.
 
 **Read that honestly.**
 
-- The biggest gain comes before the first hour. The daily plan counts people for the whole day and does not look at
-  who works in the evening, when the last trucks leave.
-- Moves do not replace missing people. The demo sites have no spare staff, and nearly every one of these days still had a late cut-off.
+- The plan that knows shifts is not free. It asked for 317 overtime and flex hours over the three sites' planned days, against 262. Part of the gain is those
+  extra hours, part is putting them, and people, at the right time.
+- Part of what the start board used to fix is now in the plan, so on its own the plan gains more than the whole chain does.
+- Moves do not replace missing people. With them, 22% of all cut-offs were still missed by more than 2% of their units.
 - It asks for more moves than the simple rule. Set `--max-moves` to what your floor can take.
-- The made-up days follow the same kind of flow the check assumes. This shows that the moves make sense, not what a real site would gain.
+- The made-up days follow the same kind of flow the check assumes. This shows that the logic makes sense, not what a real site would gain.
 
 ## Not covered yet
 

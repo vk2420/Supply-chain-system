@@ -77,6 +77,19 @@ def _hour(text: str) -> float:
 
 
 @dataclass
+class Window:
+    """A stretch of the day in which a share of a step's work has to be done."""
+
+    activity: str
+    cutoff: str
+    share: float                  # of the day's hours for the step
+    on_shift: dict[str, float]    # share of each shift that falls in the window
+    overtime: dict[str, float]    # share of the overtime right after each shift that falls in it
+    flex: float                   # share of a flex person's shift that falls in it
+    flex_shift: tuple[float, float]
+
+
+@dataclass
 class Setup:
     """Shifts, cut-offs and how work is released. Hours count from midnight of the planned day; after midnight is 24+."""
 
@@ -146,6 +159,41 @@ class Setup:
         h, s = self.release[flow]
         return np.interp(hours, h, s, left=0.0)
 
+    def windows(self, steps: list[str], flow: str, department: str | None, overtime_share: float) -> list[Window]:
+        """What the daily plan has to respect so that these steps, in order, can make their cut-offs.
+
+        Work released after hour t and due by hour d can only be done between t and d, so the people there in that time
+        must be able to do it. Both sides are straight lines between the hours where a shift or the release curve
+        bends, so checking those hours checks every hour.
+        """
+        out = []
+        mine = [c["time"] for c in self.cutoffs
+                if c["flow"] == flow and not (c["department"] and department is not None and c["department"] != department)]
+        for c in self.cutoffs:
+            if c["flow"] != flow or (c["department"] and department is not None and c["department"] != department):
+                continue
+            for k, step in enumerate(steps):
+                due, lag = c["time"] - self.step_gap * (len(steps) - 1 - k), self.step_gap * k
+                come, go = self.flex_shift(mine[-1] - self.step_gap * (len(steps) - 1 - k))
+                bends = {self.start, come} | {h + lag for h in self.release.get(flow, ([], []))[0]} | {h for w in self.shifts.values() for h in w}
+                for t in sorted(h for h in bends if self.start <= h < due):
+                    before = float(self.released(flow, np.array([t - lag]))[0]) if t > self.start else 0.0
+                    if c["share"] - before <= 1e-9:
+                        continue
+
+                    def inside(s, e):
+                        return max(min(e, due) - max(s, t), 0.0) / (e - s) if e > s else 0.0
+
+                    out.append(Window(step, c["name"], c["share"] - before,
+                                      {n: inside(s, e) for n, (s, e) in self.shifts.items()},
+                                      {n: inside(e, e + overtime_share * (e - s)) for n, (s, e) in self.shifts.items()},
+                                      inside(come, go), (come, go)))
+        return out
+
+    def flex_shift(self, last_due: float) -> tuple[float, float]:
+        """Flex people are asked to come one shift before the step's last cut-off, when the plan is short most often."""
+        return max(self.start, last_due - min(e - s for s, e in self.shifts.values())), last_due
+
 
 def clock(hour: float) -> str:
     m = int(round(hour * 60)) % 1440
@@ -172,6 +220,7 @@ class Day:
     assumptions: ShiftAssumptions = field(default_factory=ShiftAssumptions)
     cross_efficiency: float = 0.85
     overtime: dict[tuple[str, str], float] = field(default_factory=dict)  # planned standard hours per cell
+    flex: dict[tuple[str, str], float] = field(default_factory=dict)      # the same, from flex people
     warnings: list[str] = field(default_factory=list)
 
     def __post_init__(self):
@@ -212,6 +261,13 @@ class Day:
         self.release = np.stack([s.released(f, self.grid) for f in self.flow], axis=1)
         self._people()
         self._dues(depth)
+        self.flex_cap = np.zeros((self.n, len(self.cells)))
+        for cell, h in self.flex.items():
+            if cell in self.idx and h > 0:
+                own = self.due_slot[self.due_cell == self.idx[cell]]
+                come, go = s.flex_shift(float(self.grid[own.max()]) if len(own) else s.end)
+                part = np.clip((go - self.grid[:-1]) / SLOT, 0, 1) - np.clip((come - self.grid[:-1]) / SLOT, 0, 1)
+                self.flex_cap[:, self.idx[cell]] = h * part * SLOT / (go - come)
 
     def _people(self):
         s, r = self.setup, self.roster.copy()
@@ -316,7 +372,7 @@ class Day:
 
     def capacity(self) -> np.ndarray:
         """Standard hours per slot and cell that the people there can do at planned speed."""
-        out = np.zeros((self.n, len(self.cells)))
+        out = self.flex_cap.copy()
         w, t = np.nonzero(self.where >= 0)
         c = self.where[w, t]
         np.add.at(out, (t, c), self.at_work[w, t] * self.rate[w, c] * SLOT)

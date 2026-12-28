@@ -63,7 +63,7 @@ def people(date: str | None = None, absent: list[str] | None = None) -> dict:
             why += f"; {s['cross_trained_moves']} borrowed from another activity"
         if s.get("overtime_hours", 0) > 0:
             why += f"; {s['overtime_hours']:.0f} h overtime"
-        if s.get("flex_hours", 0) > 0:
+        if s.get("flex_hours", 0) >= 0.5:
             why += f"; {s['flex_hours']:.0f} h from flex/temp staff"
         if s["shortfall_hours"] > 0:
             why += f"; SHORT by {s['shortfall_hours']:.0f} h even with everyone on"

@@ -9,7 +9,7 @@ The rule that holds it together: **an agent can explain a headcount, challenge
 it or escalate it. It never makes one up.** Every number comes from a
 deterministic engine you can read and test.
 
-> Status: early (v0.10). Three packs: warehouse labour (runs end to end on a
+> Status: early (v0.11). Three packs: warehouse labour (runs end to end on a
 > synthetic warehouse, imports your task history, plans from the forecast plus the
 > orders you already have, backtests against the shifts you ran and a simple rule, sizes the permanent team per department and deploys it across
 > departments day by day), inventory replenishment (min-max, (s,Q), (R,S),
@@ -78,7 +78,8 @@ the numbers that produced it:
 - Reorders: 3 lines, 1,081 units; 3 have less cover than the 3-day lead time.
 
 | picking | 39 | 6,180 units outbound forecast (+1% on the usual Tuesday) = 265 standard hours;
-            x1.09 safety margin -> 290 h / 6.8 h per person; 14 borrowed from another activity; 21 h overtime |
+            x1.09 safety margin -> 290 h / 6.8 h per person; 16 borrowed from another activity; 28 h overtime;
+            1 h from flex/temp staff |
 ```
 
 See [docs/daily-brief.md](docs/daily-brief.md). For the labour plan alone,
@@ -89,20 +90,31 @@ next day:
 ```
 | activity  | forecast h | margin | planned h | required FTE | headcount | shortfall h | cross-trained |
 |-----------|-----------:|-------:|----------:|-------------:|----------:|------------:|--------------:|
-| receiving |     110.29 |  x1.15 |    126.90 |        18.65 |        18 |         0.0 |             1 |
-| putaway   |     201.60 |  x1.15 |    231.49 |        34.05 |        32 |         0.0 |            11 |
-| picking   |     265.35 |  x1.09 |    289.90 |        42.63 |        39 |         0.0 |            14 |
-| packing   |     166.58 |  x1.09 |    181.91 |        26.75 |        25 |         0.0 |             7 |
-| loading   |      98.41 |  x1.09 |    107.73 |        15.84 |        16 |         0.0 |             1 |
+| receiving |     110.29 |  x1.15 |    126.90 |        18.65 |        17 |         0.0 |             1 |
+| putaway   |     201.60 |  x1.15 |    231.49 |        34.05 |        32 |         0.0 |            15 |
+| picking   |     265.35 |  x1.09 |    289.90 |        42.63 |        39 |         0.0 |            16 |
+| packing   |     166.58 |  x1.09 |    181.91 |        26.75 |        26 |         0.0 |            11 |
+| loading   |      98.41 |  x1.09 |    107.73 |        15.84 |        16 |         0.0 |             2 |
 
-Core coverage 94.3% (work done by the permanent team in normal hours)
+Core coverage 91.9% (work done by the permanent team in normal hours)
 
 | department | workload h | headcount | from other depts | overtime h | flex h |
 |------------|-----------:|----------:|-----------------:|-----------:|-------:|
-| Bulky      |     257.16 |        38 |                0 |       0.26 |    0.0 |
-| Furniture  |     354.90 |        47 |                5 |      37.28 |    0.0 |
-| Home Goods |     325.87 |        45 |                2 |      16.14 |    0.0 |
+| Bulky      |     257.16 |        38 |                0 |       6.02 |   0.71 |
+| Furniture  |     354.90 |        48 |                6 |      33.18 |   3.43 |
+| Home Goods |     325.87 |        44 |                2 |      30.97 |   1.38 |
+
+| people by shift | day | evening |
+|-----------------|----:|--------:|
+| receiving       |  13 |       4 |
+| putaway         |  18 |      14 |
+| picking         |  32 |       7 |
+| packing         |  14 |      12 |
+| loading         |   9 |       7 |
 ```
+
+With shifts and truck cut-offs in `floor_setup.json` (`sca shift setup`), the plan also makes sure enough people are there at the right hours,
+not only enough over the day. Without that file it plans the day as one block.
 
 (Headcount can sit just under required FTE because faster workers carry more
 than one FTE of standard hours.)
@@ -152,8 +164,9 @@ sca shift demo      # a made-up day where picking falls behind, hour by hour
 
 `sca shift` knows your shifts and truck cut-offs. Give it the units done so far, and it says which step will miss a
 cut-off, who to move, until when, and what is still at risk after that. It writes `supervisor.html`, a screen that opens on
-a phone. On 120 made-up bad days, outbound units that missed their cut-off fell from 15.1% with the daily plan alone to 8.3% by placing people by shift, and to
-5.7% with hourly moves (a simple "help whoever is furthest behind" rule: 7.6%, with fewer moves). No real shift has been run with it yet. How it decides and what it does not cover:
+a phone. On 120 made-up bad days, 11.6% of outbound units missed their cut-off with a daily plan that ignores shifts, 8.0% with one that
+knows them, and 2.3% with hourly moves on top (a simple "help whoever is furthest behind" rule: 4.9%, with fewer moves). The plan that knows shifts asked for about
+a fifth more overtime and flex hours. No real shift has been run with it yet. How it decides and what it does not cover:
 [docs/floor.md](docs/floor.md).
 
 ## Bring your own history

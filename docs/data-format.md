@@ -169,7 +169,7 @@ confirms an unusual volume on that date as real. `sca calendar --country IN --pe
 | primary_activity | text | picking |
 | skills | `;`-separated activities | picking;packing |
 | skill_factor | number, 1.0 = standard pace, 1.2 = 20% slower | 0.95 |
-| shift | text (optional), a name from `floor_setup.json`; used by `sca shift` | day |
+| shift | text (optional), a name from `floor_setup.json`; used by `sca plan` and `sca shift` | day |
 | home_department | text (optional, needed for `sca size` comparisons and cross-department plans) | Furniture |
 | departments | `;`-separated, home first (optional) | Furniture;Bulky |
 

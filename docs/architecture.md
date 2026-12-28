@@ -80,7 +80,8 @@ chosen on earlier days and tested on those.
 **Daily deployment** (`workforce.deploy_day`). CP-SAT places each person on
 one (department, activity) they are trained for, cross-department at 85%
 speed. Overtime is capped per person in the cell, flex hours by the site
-pool. Priorities, from most to least costly: undone work, flex hours,
+pool. With `floor_setup.json`, the people on shift between any hour and a cut-off must be able to do the work
+released after that hour and due by then ([floor.md](floor.md)). Priorities, from most to least costly: undone work, flex hours,
 overtime hours, people out of their home department, people used, people
 off their primary activity. Core coverage for the day is the workload minus
 overtime, flex and shortfall, over the workload.

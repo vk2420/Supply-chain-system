@@ -143,7 +143,7 @@ def cmd_shift(args) -> None:
             print(f"  {k:15s} {v['outbound_units_late']:,} outbound units late, {v['moves']} moves")
         print(f"\nOpen the supervisor's screen for every hour: {r['file']}")
         return
-    out = (shift_day.start(args.absent) if args.shift_cmd == "start"
+    out = (shift_day.start(args.absent, not args.no_flex) if args.shift_cmd == "start"
            else shift_day.check(args.time, args.done, args.max_moves, args.accept))
     view = floor_view.write()
     print(json.dumps({k: v for k, v in out.items() if k != "report_markdown"}, indent=2) if args.json else out["report_markdown"])
@@ -379,6 +379,7 @@ def main(argv: list[str] | None = None) -> None:
     hsub.add_parser("demo", help="play a made-up day where picking falls behind").set_defaults(fn=cmd_shift)
     s = hsub.add_parser("start", help="place people by shift for the planned day and write the hourly plan")
     s.add_argument("--absent", nargs="*", default=[], help="worker ids who did not come")
+    s.add_argument("--no-flex", dest="no_flex", action="store_true", help="the flex people in the plan did not come")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_shift)
     s = hsub.add_parser("check", help="will each step make its cut-off, and who should move")
