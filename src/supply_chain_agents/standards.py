@@ -60,12 +60,12 @@ def estimate_k(cells: pd.DataFrame, parents: pd.DataFrame) -> float:
     return float(np.clip(sigma2 / tau2, 1.0, 500.0))
 
 
-def _line(units: np.ndarray, minutes: np.ndarray, scale: np.ndarray) -> tuple[float, float]:
-    """Least squares for minutes = scale x (a + b x units), a and b not below zero.
+def _line(count: np.ndarray, units: np.ndarray, minutes: np.ndarray, scale: np.ndarray) -> tuple[float, float]:
+    """Least squares for minutes = scale x (a x tasks + b x units), a and b not below zero.
 
     Rows are weighted by 1 / units, so a few very large tasks do not decide the line."""
     w = 1.0 / np.maximum(units, 1.0)
-    x1, x2 = scale, scale * units
+    x1, x2 = scale * count, scale * units
     s11, s12, s22 = (w * x1 * x1).sum(), (w * x1 * x2).sum(), (w * x2 * x2).sum()
     t1, t2 = (w * x1 * minutes).sum(), (w * x2 * minutes).sum()
     det = s11 * s22 - s12 * s12
@@ -84,23 +84,24 @@ def two_part(tasks: pd.DataFrame, k: float) -> pd.DataFrame:
     and that one toward the whole activity. Totals are kept: over the log, each activity's standard
     minutes add up to the minutes worked.
     """
-    t = tasks.loc[(tasks["units"] > 0) & (tasks["minutes"] > 0), KEYS + ["units", "minutes"]]
+    t = tasks.assign(count=worklog.counts(tasks))
+    t = t.loc[(t["units"] > 0) & (t["minutes"] > 0), KEYS + ["count", "units", "minutes"]]
     rows = []
     for _, g in t.groupby("activity"):
         cell = g.groupby(KEYS).ngroup().to_numpy()
         cells = g[KEYS].drop_duplicates().sort_values(KEYS)
         parent = pd.factorize(cells["sku_class"])[0]
-        u, y = g["units"].to_numpy(float), g["minutes"].to_numpy(float)
+        c, u, y = (g[x].to_numpy(float) for x in ("count", "units", "minutes"))
         n = np.bincount(cell)
         worked, n_parent = np.bincount(cell, y), np.bincount(parent, n)
         m = np.ones(len(cells))
         for _ in range(8):
-            a, b = _line(u, y, m[cell])
-            base = np.bincount(cell, a + b * u)
+            a, b = _line(c, u, y, m[cell])
+            base = np.bincount(cell, a * c + b * u)
             top = np.bincount(parent, worked) / np.bincount(parent, base)
             overall = worked.sum() / base.sum()
             # how far to trust a SKU class against the whole activity: noise within / spread between
-            noise = float(np.var(y / (a + b * u) / top[parent][cell]))
+            noise = float(np.var(y / (a * c + b * u) / top[parent][cell]))
             spread = max(float(np.var(top / overall)) - noise * float(np.mean(1 / n_parent)), 1e-4)
             k_top = np.clip(noise / spread, 1.0, 500.0)
             top = (n_parent * top + k_top * overall) / (n_parent + k_top)

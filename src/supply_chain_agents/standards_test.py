@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from . import standards, workspace
+from . import standards, worklog, workspace
 
 METHODS = {"one_rate": "one rate per unit", "per_task": "one time per task",
            "department": "minutes per unit by department",
@@ -25,6 +25,7 @@ METHODS = {"one_rate": "one rate per unit", "per_task": "one time per task",
 def predict(train: pd.DataFrame, test: pd.DataFrame) -> pd.DataFrame:
     """Minutes for every test task under each method, learned from train only."""
     std = standards.estimate_standards(train)
+    n_train, n = worklog.counts(train), worklog.counts(test)
     out = pd.DataFrame(index=test.index)
 
     def rate(keys):
@@ -33,11 +34,11 @@ def predict(train: pd.DataFrame, test: pd.DataFrame) -> pd.DataFrame:
         return test[keys].merge(r, on=keys, how="left")["r"].to_numpy()
 
     out["one_rate"] = rate(["activity"]) * test["units"]
-    out["per_task"] = test["activity"].map(train.groupby("activity")["minutes"].mean())
+    out["per_task"] = test["activity"].map(train.groupby("activity")["minutes"].sum() / n_train.groupby(train["activity"]).sum()) * n
     out["department"] = rate(["activity", "department"]) * test["units"]
     s = test[standards.KEYS].merge(std, on=standards.KEYS, how="left")
     out["sku_class"] = s["min_per_unit"].to_numpy() * test["units"]
-    out["task_and_units"] = s["min_per_task"].to_numpy() + s["min_per_extra_unit"].to_numpy() * test["units"]
+    out["task_and_units"] = s["min_per_task"].to_numpy() * n + s["min_per_extra_unit"].to_numpy() * test["units"]
     out["department"] = out["department"].fillna(out["one_rate"])
     for c in ("sku_class", "task_and_units"):  # a cell the older days never had
         out[c] = out[c].fillna(out["department"])

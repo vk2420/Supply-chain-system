@@ -38,6 +38,7 @@ TASK_EXPORT = Schema(
         Field("date", "date", required=False, description="work date, if no start_time", example=""),
         Field("department", required=False, description="department, area or client", example="Furniture"),
         Field("sku_class", required=False, description="handling class; or derive it with sku_class_rule", example="large"),
+        Field("tasks", "float", required=False, min_value=1, description="tasks behind the row, if the export holds totals", example=""),
         Field("sku_measure", "float", required=False, description="cube or weight used by sku_class_rule", example="0.12"),
     ],
 )
@@ -45,7 +46,8 @@ TASK_EXPORT = Schema(
 TASK_LOG = Schema(
     "task_log",
     [Field("date", "date"), Field("worker_id"), Field("activity"), Field("department"),
-     Field("sku_class"), Field("units", "float", min_value=0.0001), Field("minutes", "float", min_value=0.01)],
+     Field("sku_class"), Field("units", "float", min_value=0.0001), Field("minutes", "float", min_value=0.01),
+     Field("tasks", "float", required=False, min_value=1)],
 )
 
 VOLUMES = Schema(
@@ -136,7 +138,11 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
         df["date"] = df["start_time"].dt.date.astype("string")
 
     max_min = float(mapping.get("max_task_minutes", 240))
-    bad_dur = df["minutes"].isna() | (df["minutes"] <= 0) | (df["minutes"] > max_min)
+    totals = "tasks" in df.columns  # one row per person, activity and day: judge the time per task, and the row against a day
+    if totals:
+        df["tasks"] = worklog.counts(df)
+    bad_dur = (df["minutes"].isna() | (df["minutes"] <= 0) | (df["minutes"] / worklog.counts(df) > max_min)
+               | (df["minutes"] > max(max_min, 24 * 60)))
     rep.dropped[f"duration missing, zero/negative or over {max_min:g} min"] = int(bad_dur.sum())
     df = df[~bad_dur]
 
@@ -157,7 +163,7 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
     long_min = float(mapping.get("long_task_minutes", 30))
     std = standards.two_part(df, k=20.0).set_index(standards.KEYS)
     std = std.reindex(pd.MultiIndex.from_frame(df[standards.KEYS]))
-    usual = std["min_per_task"].to_numpy() + std["min_per_extra_unit"].to_numpy() * df["units"].to_numpy(float)
+    usual = std["min_per_task"].to_numpy() * worklog.counts(df).to_numpy(float) + std["min_per_extra_unit"].to_numpy() * df["units"].to_numpy(float)
     minutes = df["minutes"].to_numpy(float)
     fast, slow = minutes < usual / 10, (minutes > 10 * usual) & (minutes > long_min)
     rep.dropped["more than 10x faster than a task of that size"] = int(fast.sum())
@@ -168,7 +174,7 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
                             "raise long_task_minutes in the mapping, or the plan will be short")
     df = df[~(fast | slow)]
 
-    out = df[TASK_LOG.required].copy()
+    out = df[TASK_LOG.required + (["tasks"] if totals else [])].copy()
     out["minutes"] = out["minutes"].round(2)
     out, rep2 = validate(out, TASK_LOG)
     rep.errors += rep2.errors
@@ -180,6 +186,9 @@ def clean_tasks(raw: pd.DataFrame, mapping: dict) -> tuple[pd.DataFrame, Validat
     if len(thin):
         rep.warnings.append(f"{len(thin)} activity/department/SKU-class cells have under 30 tasks; "
                             "their standards will lean on other departments")
+    low = worklog.low_time_warning(out)
+    if low:
+        rep.warnings.append(low)
     n_days = out["date"].nunique()
     if n_days < 28:
         rep.warnings.append(f"only {n_days} days of history; 8 weeks or more gives a steadier forecast")
@@ -194,8 +203,8 @@ def derive_volumes(tasks: pd.DataFrame, flows: dict[str, str]) -> pd.DataFrame:
         drivers = [a for a, f in flows.items() if f == flow and a in set(tasks["activity"])]
         if not drivers:
             continue
-        g = tasks[tasks["activity"] == drivers[0]].groupby(keys)["units"]
-        parts += [g.sum().rename(f"{flow}_units"), g.size().rename(f"{flow}_tasks")]
+        g = tasks.assign(n=worklog.counts(tasks))[tasks["activity"] == drivers[0]].groupby(keys)
+        parts += [g["units"].sum().rename(f"{flow}_units"), g["n"].sum().rename(f"{flow}_tasks")]
     vol = pd.concat(parts, axis=1).fillna(0).round().astype(int).reset_index()
     cols = ["inbound_units", "outbound_units", "inbound_tasks", "outbound_tasks"]
     for c in cols:
@@ -214,9 +223,13 @@ def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
     cell_rate = tasks.groupby(keys)["minutes"].sum() / tasks.groupby(keys)["units"].sum()
     t = tasks.join(cell_rate.rename("cell_rate"), on=keys)
     t["std_minutes"] = t["units"] * t["cell_rate"]
+    t["n"] = worklog.counts(t)
+    if "tasks" in t.columns:  # totals: what a day's work should take depends on its tasks as well as its units
+        std = standards.two_part(t, k=20.0).set_index(keys).reindex(pd.MultiIndex.from_frame(t[keys]))
+        t["std_minutes"] = std["min_per_task"].to_numpy() * t["n"] + std["min_per_extra_unit"].to_numpy() * t["units"]
     rows = []
     for wid, g in t.groupby("worker_id"):
-        counts = g.groupby("activity").size()
+        counts = g.groupby("activity")["n"].sum()
         skills = counts[counts >= min_tasks].index.tolist() or [counts.idxmax()]
         hours = g.groupby("activity")["minutes"].sum()
         primary = hours[skills].idxmax()
@@ -224,13 +237,13 @@ def derive_roster(tasks: pd.DataFrame, min_tasks: int = 20) -> pd.DataFrame:
         raw = float(g["minutes"].sum() / g["std_minutes"].sum())
         factor = 1 + (np.clip(raw, 0.6, 1.6) - 1) * n / (n + 50)
         dmin = g.groupby("department")["minutes"].sum().sort_values(ascending=False)
-        dcount = g.groupby("department").size()
+        dcount = g.groupby("department")["n"].sum()
         home_dept = dmin.index[0]
         others = [d for d in dmin.index[1:] if dcount[d] >= min_tasks and dmin[d] >= 0.1 * dmin.sum()]
         rows.append({"worker_id": wid, "primary_activity": primary,
                      "skills": ";".join([primary] + [s for s in skills if s != primary]),
                      "home_department": home_dept, "departments": ";".join([home_dept] + others),
-                     "skill_factor": round(factor, 3), "tasks": n,
+                     "skill_factor": round(factor, 3), "tasks": int(g["n"].sum()),
                      "last_seen": g["date"].max()})
     return pd.DataFrame(rows)
 
