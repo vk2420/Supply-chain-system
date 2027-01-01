@@ -54,6 +54,7 @@ any MCP client.
 | Inventory replenishment | When and how much should I reorder, per SKU? | available (`sca inventory`) |
 | Quick commerce | Which dark-store SKUs lose sales to stockouts, and what to do about them? | moved to [Quick-commerce-for-all](https://github.com/vk2420/Quick-commerce-for-all) |
 | Cost to serve | What does each order really cost, and which ones lose money? | experimental (`sca cost`), do not rely on single-order costs |
+| Simulated warehouse | Does an AI manager beat plain code on the same days? | starter kit ready, simulator open for a contributor: [start here](starter/warehouse-simulator/README.md) |
 | Buying, selling, merchandising | What to buy, price and range, using the same core | planned, [propose one](https://github.com/vk2420/Supply-chain-system/issues/new?template=new_pack.yml) |
 
 **Try it in 60 seconds:** run the two commands under [Install](#install-one-time).

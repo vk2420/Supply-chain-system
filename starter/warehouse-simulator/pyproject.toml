@@ -1,0 +1,35 @@
+[project]
+name = "warehouse-sim"
+version = "0.1.0"
+description = "Simulated warehouse that an AI manager can run through the supply-chain-agents MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "supply-chain-agents @ git+https://github.com/vk2420/Supply-chain-system",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[project.scripts]
+sim-check = "warehouse_sim.contract:main"
+sim-compare = "warehouse_sim.compare:main"
+sim-play-ai = "warehouse_sim.play_ai:main"
+
+# This line is what makes the six simulator tools appear in sca-mcp.
+[project.entry-points."supply_chain_agents.packs"]
+warehouse-sim = "warehouse_sim.tools:pack"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/warehouse_sim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

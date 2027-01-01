@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "supply-chain": {
+      "command": "uv",
+      "args": ["run", "sca-mcp"],
+      "env": { "SCA_HOME": ".sca", "SIM_RUN": "by-hand" }
+    }
+  }
+}
