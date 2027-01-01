@@ -53,3 +53,6 @@ A working example of a pack in its own repository is
 ```bash
 uv tool install git+https://github.com/vk2420/Supply-chain-system --with git+https://github.com/vk2420/Quick-commerce-for-all
 ```
+
+A kit to copy for a pack that plays a simulated warehouse, with its tools, checks and comparison already working:
+[starter/warehouse-simulator](../starter/warehouse-simulator/README.md).

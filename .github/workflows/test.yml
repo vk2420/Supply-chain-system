@@ -8,3 +8,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv venv && uv pip install -e ".[dev]"
       - run: uv run pytest -q
+      # The starter kit against the code in this commit, not the released version it installs for contributors.
+      - run: uv pip install --no-deps -e starter/warehouse-simulator
+      - run: uv run --no-sync pytest -q starter/warehouse-simulator/tests
